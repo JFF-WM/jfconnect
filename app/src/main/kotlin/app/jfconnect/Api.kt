@@ -67,6 +67,11 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         }
     }
 
+    /** Raises a window on the PC and gives it the keyboard (jff switches workspace if needed). */
+    suspend fun focusWindow(id: Int) {
+        call(Request.Builder().url(settings().baseUrl + "/api/windows/$id/focus").post("".toRequestBody(null)).build())
+    }
+
     suspend fun launchApp(command: String) {
         val body = JSONObject().put("command", command).toString()
             .toRequestBody("application/json".toMediaType())

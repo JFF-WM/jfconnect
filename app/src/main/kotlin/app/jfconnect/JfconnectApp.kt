@@ -25,6 +25,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var client: RemoteClient
         private set
 
+    /** The window list with live thumbnails; only open while the windows screen is showing. */
+    lateinit var windows: WindowStream
+        private set
+
     /** True while the remote screen is showing: the phone's volume keys then control the PC. */
     @Volatile
     var volumeKeysActive = false
@@ -58,10 +62,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
 
         // /api/steam asks the Steam store once per game, so it can take a while
         api = Api(http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()) { settings.value }
-        client = RemoteClient(
-            scope,
-            http.newBuilder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build(),
-        )
+        val sockets = http.newBuilder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+        client = RemoteClient(scope, sockets)
+        windows = WindowStream(scope, sockets) { settings.value }
     }
 
     /** Remembers the air mouse switch (no reconnect, unlike [applySettings]). */

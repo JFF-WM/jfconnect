@@ -47,6 +47,17 @@ couch on a multi monitor desk. The choice lasts until jff reloads its config, an
 one monitor lit. The server needs the jff build that has the `output` command and offers
 `GET /api/monitors` and `POST /api/monitors/<name>/<on|off|toggle>`.
 
+## Windows
+
+The windows icon at the top of the remote screen opens every window on the PC as a thumbnail. Scroll
+the grid, tap a card and that window gets the focus (jff switches workspace if it is on another one,
+and a minimized window comes back); the app returns to the remote. The pictures are live: the server
+asks jff for a `window-thumbnail` of each card on screen a few times a second (`LIVE_FPS` in
+`WindowsScreen.kt`, 6 by default), a window that stops changing is looked at twice a second, and
+cards scrolled out of sight are not drawn. Nothing is asked of jff while the screen is closed or the
+app is in the background. The server offers `/ws/windows` (list and pictures) and
+`POST /api/windows/<id>/focus`.
+
 ## Dragging windows
 
 The remote screen has a **Drag a window** switch. Switched on, the PC gets the modifier key and the

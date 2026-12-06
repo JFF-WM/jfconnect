@@ -59,7 +59,7 @@ private fun RowScope.keyMod() = Modifier.weight(1f).height(48.dp)
 private const val SENTINEL = "​"
 
 @Composable
-fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onSettings: () -> Unit) {
+fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, onSettings: () -> Unit) {
     val client = app.client
     val settings by app.settings.collectAsState()
     val link by client.link.collectAsState()
@@ -135,6 +135,7 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onSettings: () -> Unit) 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 val size = Modifier.size(56.dp)
                 AssetIcon("app/menu.svg", size.clickable(onClick = onMenu))
+                AssetIcon("app/windows.svg", size.clickable(onClick = onWindows))
                 AssetIcon("app/expo.svg", size.clickable { client.send("overview") })
                 AssetIcon("app/fullscreen.svg", size.clickable { client.send("press_key", "KEY_F11") })
                 AssetIcon("app/close.svg", size.clickable { client.send("close_view") })
