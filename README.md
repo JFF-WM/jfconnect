@@ -35,6 +35,16 @@ the touchpad loop (`Touchpad.kt`), the hidden keyboard field (`RemoteScreen.kt`,
 sentinel character), SVG rendering of `menu.svg` through Coil, and on the server `before_websocket` +
 `abort(401)` (Quart 0.18.4).
 
+## Typing and voice typing
+
+The keyboard button opens the phone's keyboard, and everything typed or dictated (the microphone key
+of Gboard and others) goes to the focused window on the PC. Letters and symbols with a key on a US
+layout are sent as key presses. Anything else, such as accents (ã, é, ç) or emoji, is sent with the
+server's `type_text` command, which pastes it: it puts the text on the PC clipboard, presses Ctrl+V
+(Ctrl+Shift+V in a terminal) and puts the old clipboard text back. The server must be updated and
+restarted for that. While you dictate, the interim words are typed as they come and corrected with
+Backspace when the final text arrives.
+
 ## Air mouse
 
 Switch "Air mouse" on in the remote screen and point the top edge of the phone at the PC screen: turning

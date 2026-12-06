@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -128,6 +129,9 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var typed by remember { mutableStateOf(TextFieldValue(SENTINEL, TextRange(1))) }
+    // the part of a still-composing text (voice typing shows interim words, swipe typing a word) that
+    // already went to the PC, so a later change only sends the difference
+    var forwarded by remember { mutableStateOf("") }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -238,26 +242,55 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
             }
         }
 
-        // invisible; only there so the soft keyboard has something to type into
+        // invisible; only there so the soft keyboard has something to type into. It is a plain text field
+        // (not a password field: keyboards turn the microphone off for those), so voice typing works.
         BasicTextField(
             value = typed,
             onValueChange = { new ->
-                if (new.text.length < SENTINEL.length) {
+                val wanted = new.text.replace(SENTINEL, "")
+                if (new.text.isEmpty() && forwarded.isEmpty()) {
+                    // the sentinel itself was deleted: a Backspace on an "empty" field
                     client.send("press_key", "KEY_BACKSPACE")
                 } else {
-                    new.text.replace(SENTINEL, "").forEach { c ->
-                        Keys.forChar(c)?.let { client.send("press_key", it) }
-                    }
+                    // send only what changed since last time: voice typing rewrites its interim words
+                    // when the final text arrives, which then becomes backspaces plus the new text
+                    var common = 0
+                    val max = minOf(forwarded.length, wanted.length)
+                    while (common < max && forwarded[common] == wanted[common]) common++
+                    val removed = forwarded.substring(common)
+                    repeat(removed.codePointCount(0, removed.length)) { client.send("press_key", "KEY_BACKSPACE") }
+                    typeText(client, wanted.substring(common))
                 }
-                typed = TextFieldValue(SENTINEL, TextRange(1))
+                if (new.composition == null) {
+                    forwarded = ""
+                    typed = TextFieldValue(SENTINEL, TextRange(1))
+                } else {
+                    forwarded = wanted
+                    typed = new
+                }
             },
             modifier = Modifier.size(1.dp).focusRequester(focus),
             textStyle = TextStyle(color = Color.Transparent),
             cursorBrush = SolidColor(Color.Transparent),
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Send),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Text,
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Send,
+            ),
             keyboardActions = KeyboardActions(onSend = { client.send("press_key", "KEY_ENTER") }),
         )
+    }
+}
+
+/** Letters and symbols with a key go as key presses; anything else (accents, emoji) is pasted by the server. */
+private fun typeText(client: RemoteClient, text: String) {
+    if (text.isEmpty()) return
+    if (Keys.canType(text)) {
+        text.forEach { c -> Keys.forChar(c)?.let { client.send("press_key", it) } }
+    } else {
+        client.send("type_text", text)
     }
 }
 

@@ -52,4 +52,7 @@ object Keys {
         in '0'..'9' -> "KEY_$c"
         else -> plain[c] ?: shifted[c]?.let { "S-$it" }
     }
+
+    /** True when every character has a key; otherwise the text has to be pasted on the PC (type_text). */
+    fun canType(text: String): Boolean = text.all { forChar(it) != null }
 }
