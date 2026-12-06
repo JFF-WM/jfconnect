@@ -1,11 +1,19 @@
 package app.jfconnect
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,8 +93,23 @@ fun Touchpad(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF333130))
+            .clip(RoundedCornerShape(28.dp))
+            .background(Brush.verticalGradient(listOf(Gruv.PadTop, Gruv.PadBottom)))
+            .border(1.dp, Gruv.Hairline, RoundedCornerShape(28.dp))
+            .drawBehind {
+                // a faint dot grid, so the surface reads as a pad and not an empty box
+                val step = 24.dp.toPx()
+                val r = 1.2.dp.toPx()
+                var y = step / 2
+                while (y < size.height) {
+                    var x = step / 2
+                    while (x < size.width) {
+                        drawCircle(Color(0x12EBDBB2), r, Offset(x, y))
+                        x += step
+                    }
+                    y += step
+                }
+            }
             .pointerInput(Unit) {
                 val density = this.density
                 val slop = viewConfiguration.touchSlop
@@ -168,11 +191,34 @@ fun Touchpad(
             },
         contentAlignment = Alignment.Center,
     ) {
-        AssetIcon("app/cursor.svg", Modifier.size(128.dp))
-        if (dragging) Text(
-            if (airOn) "Dragging a window · point the phone to move it" else "Dragging a window · move your finger to move it",
-            color = Color(0xFFEBDBB2),
-            modifier = Modifier.align(Alignment.TopCenter).padding(12.dp),
-        ) else if (airOn) Text("Air mouse on · drag to scroll", color = Color(0xFFEBDBB2), modifier = Modifier.align(Alignment.TopCenter).padding(12.dp))
+        AssetIcon("app/cursor.svg", Modifier.size(120.dp).alpha(if (dragging || airOn) 1f else 0.8f))
+        when {
+            dragging -> PadPill(
+                if (airOn) "Dragging a window · point the phone to move it" else "Dragging a window · move your finger",
+                Modifier.align(Alignment.TopCenter),
+            )
+            airOn -> PadPill("Air mouse on · drag to scroll", Modifier.align(Alignment.TopCenter))
+            else -> Text(
+                "move · tap to click · two fingers scroll · three right-click",
+                color = Gruv.Cream.copy(alpha = 0.38f),
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PadPill(text: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .padding(12.dp)
+            .clip(RoundedCornerShape(50))
+            .background(Gruv.Aqua.copy(alpha = 0.28f))
+            .border(1.dp, Gruv.Aqua.copy(alpha = 0.7f), RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(text, color = Gruv.Cream, fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
     }
 }
