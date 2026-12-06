@@ -73,6 +73,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
     var volume by remember { mutableStateOf(saved.volumeKeys) }
     var air by remember { mutableStateOf(saved.airSensitivity.toFloat()) }
     var dragModifier by remember { mutableStateOf(saved.dragModifier) }
+    var uploadFolder by remember { mutableStateOf(saved.uploadFolder) }
 
     val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -152,6 +153,17 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                     Text(label)
                 }
             }
+            OutlinedTextField(
+                value = uploadFolder,
+                onValueChange = { uploadFolder = it },
+                label = { Text("Folder on the PC for files you send") },
+                placeholder = { Text("Empty: the PC's default (~/Downloads)") },
+                supportingText = {
+                    Text("Used by Share > Send to PC and the Commands upload. A relative path is inside the PC's home folder; it is created if missing.")
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Button(
                 enabled = host.isNotBlank() && portNumber != null,
                 onClick = {
@@ -163,6 +175,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                             volumeKeys = volume,
                             airSensitivity = air.toInt(),
                             dragModifier = dragModifier,
+                            uploadFolder = uploadFolder.trim(),
                         ),
                     )
                     onDone()

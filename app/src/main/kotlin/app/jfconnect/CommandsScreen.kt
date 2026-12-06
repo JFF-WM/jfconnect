@@ -1,8 +1,6 @@
 package app.jfconnect
 
 import android.net.Uri
-import android.provider.OpenableColumns
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -27,13 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-
-// base64 grows the file by a third and OkHttp queues at most 16 MiB of websocket messages
-private const val MAX_UPLOAD_BYTES = 11 * 1024 * 1024
 
 @Composable
 fun CommandsScreen(app: JfconnectApp, onBack: () -> Unit) {
@@ -53,21 +45,17 @@ fun CommandsScreen(app: JfconnectApp, onBack: () -> Unit) {
     }
 
     // the picker pauses the activity, which drops the socket until onStart brings it back
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            val file = withContext(Dispatchers.IO) { readFile(context, uri) }
-            when {
-                file == null -> app.client.say("Could not read that file")
-                file.second.size > MAX_UPLOAD_BYTES -> app.client.say("File too big (11 MB limit)")
-                else -> {
-                    val data = withContext(Dispatchers.Default) { Base64.encodeToString(file.second, Base64.NO_WRAP) }
-                    val args = JSONObject().put("filename", file.first).put("file_data", data)
-                    if (!app.client.awaitConnected() || !app.client.sendObject("upload_file", args)) {
-                        app.client.say("Upload failed: not connected")
-                    }
-                }
-            }
+            val results = uploadUris(app, context, uris)
+            val failed = results.filter { !it.ok }
+            app.client.say(
+                when {
+                    failed.isEmpty() -> results.last().text
+                    else -> failed.first().text
+                },
+            )
         }
     }
 
@@ -76,7 +64,7 @@ fun CommandsScreen(app: JfconnectApp, onBack: () -> Unit) {
         Button(
             onClick = { picker.launch(arrayOf("*/*")) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        ) { Text("Upload file to the PC (Downloads)") }
+        ) { Text("Upload files to the PC") }
 
         error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
@@ -94,17 +82,4 @@ fun CommandsScreen(app: JfconnectApp, onBack: () -> Unit) {
             }
         }
     }
-}
-
-/** (display name, bytes) of a picked document, or null when it cannot be read. */
-private fun readFile(context: android.content.Context, uri: Uri): Pair<String, ByteArray>? = try {
-    val resolver = context.contentResolver
-    val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-        if (it.moveToFirst()) it.getString(0) else null
-    } ?: uri.lastPathSegment ?: "upload"
-    // the server joins this onto ~/Downloads, so no path separators
-    val safe = name.replace('/', '_').replace('\\', '_')
-    resolver.openInputStream(uri)?.use { Pair(safe, it.readBytes()) }
-} catch (e: Exception) {
-    null
 }
