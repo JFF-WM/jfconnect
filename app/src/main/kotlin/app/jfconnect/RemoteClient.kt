@@ -1,0 +1,222 @@
+package app.jfconnect
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.util.concurrent.ConcurrentLinkedQueue
+
+sealed interface Link {
+    data object Disconnected : Link
+    data object Connecting : Link
+    data object Connected : Link
+    data class Failed(val reason: String) : Link
+}
+
+/** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server. */
+data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3)
+
+/**
+ * The /ws websocket of the jfremote server: every command is `{"command": ..., "args": [...]}`.
+ * Reconnects by itself (1 s, 2 s, 4 s, then every 5 s) until [stop] is called.
+ */
+class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpClient) {
+    private val _link = MutableStateFlow<Link>(Link.Disconnected)
+    val link: StateFlow<Link> = _link.asStateFlow()
+
+    private val _config = MutableStateFlow(ServerConfig())
+    val serverConfig: StateFlow<ServerConfig> = _config.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Text for a snackbar: server errors and messages, plus whatever [say] was given. */
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private var settings = Settings()
+    private var socket: WebSocket? = null
+    private var generation = 0
+    private var wanted = false
+    private var backoff = 1000L
+    private var retry: Job? = null
+
+    // replies carry no id, but the server answers in order, so the oldest waiter gets the next array
+    private val cursorWaiters = ConcurrentLinkedQueue<CompletableDeferred<Pair<Double, Double>?>>()
+
+    @Synchronized
+    fun start(s: Settings) {
+        settings = s
+        wanted = true
+        backoff = 1000
+        retry?.cancel()
+        open()
+    }
+
+    @Synchronized
+    fun stop() {
+        wanted = false
+        retry?.cancel()
+        generation++
+        socket?.close(1000, null)
+        socket = null
+        failWaiters()
+        _link.value = Link.Disconnected
+    }
+
+    fun say(text: String) {
+        _events.tryEmit(text)
+    }
+
+    suspend fun awaitConnected(timeoutMs: Long = 5000): Boolean =
+        withTimeoutOrNull(timeoutMs) { link.first { it is Link.Connected } } != null
+
+    /** False when the message could not be queued (not connected, or too big). */
+    fun send(command: String, vararg args: Any): Boolean {
+        val msg = JSONObject().put("command", command)
+        if (args.isNotEmpty()) {
+            if (args.any { it is Double && (it.isNaN() || it.isInfinite()) }) return false
+            msg.put("args", JSONArray(args.toList()))
+        }
+        return socket?.send(msg.toString()) ?: false
+    }
+
+    /** For upload_file, whose args is an object and not a list. */
+    fun sendObject(command: String, args: JSONObject): Boolean {
+        val msg = JSONObject().put("command", command).put("args", args)
+        return socket?.send(msg.toString()) ?: false
+    }
+
+    /** Where the server thinks the pointer is; unless [quiet] also makes the server enlarge the cursor for a while. */
+    suspend fun cursorPosition(quiet: Boolean = false): Pair<Double, Double>? {
+        val waiter = CompletableDeferred<Pair<Double, Double>?>()
+        cursorWaiters.add(waiter)
+        try {
+            // quiet: just the position, the server does not enlarge the cursor (for frequent polling)
+            val sent = if (quiet) send("get_cursor_position", "quiet") else send("get_cursor_position")
+            if (!sent) return null
+            return withTimeoutOrNull(800) { waiter.await() }
+        } finally {
+            cursorWaiters.remove(waiter)
+        }
+    }
+
+    private fun open() {
+        generation++
+        socket?.cancel()
+        socket = null
+        failWaiters()
+        if (!settings.configured) {
+            _link.value = Link.Disconnected
+            return
+        }
+        _link.value = Link.Connecting
+        try {
+            val request = Request.Builder().url("ws://${settings.host}:${settings.port}/ws").apply {
+                if (settings.token.isNotBlank()) header("Authorization", "Bearer ${settings.token}")
+            }.build()
+            socket = http.newWebSocket(request, Listener(generation))
+        } catch (e: IllegalArgumentException) {
+            _link.value = Link.Failed("Invalid address")
+        }
+    }
+
+    private fun failWaiters() {
+        while (true) cursorWaiters.poll()?.complete(null) ?: break
+    }
+
+    @Synchronized
+    private fun lost(gen: Int, reason: String, retryable: Boolean) {
+        if (gen != generation) return
+        socket = null
+        _link.value = Link.Failed(reason)
+        failWaiters()
+        if (wanted && retryable) {
+            val wait = backoff
+            backoff = minOf(backoff * 2, 5000)
+            retry = scope.launch {
+                delay(wait)
+                synchronized(this@RemoteClient) { if (wanted) open() }
+            }
+        }
+    }
+
+    private fun handle(text: String) {
+        val value = try {
+            JSONTokener(text).nextValue()
+        } catch (e: JSONException) {
+            return
+        }
+        when (value) {
+            is JSONArray -> if (value.length() == 2) {
+                cursorWaiters.poll()?.complete(value.optDouble(0) to value.optDouble(1))
+            }
+            is JSONObject -> when {
+                value.has("touchpad_speed") -> {
+                    val old = _config.value
+                    val speed = value.optDouble("touchpad_speed", Double.NaN)
+                    val steps = value.optInt("scroll_speed", -1)
+                    _config.value = ServerConfig(
+                        speed = if (speed.isNaN() || speed <= 0) old.speed else speed,
+                        scrollSteps = if (steps <= 0) old.scrollSteps else steps,
+                    )
+                }
+                value.has("error") -> {
+                    val error = value.optString("error")
+                    if (error.startsWith("Failed to get cursor position")) cursorWaiters.poll()?.complete(null)
+                    _events.tryEmit(error)
+                }
+                value.has("message") -> _events.tryEmit(value.optString("message"))
+            }
+        }
+    }
+
+    private inner class Listener(private val gen: Int) : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            synchronized(this@RemoteClient) {
+                if (gen != generation) return
+                backoff = 1000
+                _link.value = Link.Connected
+            }
+            webSocket.send("""{"command":"get_config_value"}""")
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (gen == generation) handle(text)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            lost(gen, "Connection closed", retryable = true)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val unauthorized = response?.code == 401
+            val reason = when {
+                unauthorized -> "Unauthorized: check the token"
+                response != null -> "Server answered ${response.code}"
+                else -> t.message ?: "Connection failed"
+            }
+            lost(gen, reason, retryable = !unauthorized)
+        }
+    }
+}

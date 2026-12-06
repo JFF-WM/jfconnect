@@ -1,0 +1,103 @@
+package app.jfconnect
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+data class MenuCard(val name: String, val icon: String, val url: String)
+data class AppEntry(val name: String, val command: String, val icon: String)
+data class SteamGame(val name: String, val appId: String, val imageUrl: String?)
+data class Script(val filename: String, val label: String)
+
+/** A monitor jff knows: lit, or connected but switched off (then it has no size). */
+data class Monitor(val name: String, val width: Int?, val height: Int?, val enabled: Boolean)
+
+/** The HTTP side of the jfremote server (the lists the web UI renders as HTML). */
+class Api(private val http: OkHttpClient, private val settings: () -> Settings) {
+
+    /** Turns "/static/x.svg" into a full url; full urls stay as they are. */
+    fun absolute(url: String): String =
+        if (url.startsWith("http://") || url.startsWith("https://")) url else settings().baseUrl + url
+
+    fun appIconUrl(icon: String): String = settings().baseUrl + "/app_icon/" + android.net.Uri.encode(icon)
+
+    suspend fun menu(): List<MenuCard> = getArray("/api/menu").map {
+        MenuCard(it.getString("name"), it.getString("icon"), it.getString("url"))
+    }
+
+    suspend fun apps(): List<AppEntry> = getArray("/api/apps").map {
+        AppEntry(it.getString("name"), it.getString("command"), it.optString("icon"))
+    }
+
+    suspend fun steam(): List<SteamGame> = getArray("/api/steam").map {
+        SteamGame(
+            it.getString("name"),
+            it.getString("appid"),
+            if (it.isNull("image_url")) null else it.getString("image_url"),
+        )
+    }
+
+    suspend fun scripts(): List<Script> = getArray("/scripts").map {
+        Script(it.getString("filename"), it.optString("label", it.getString("filename")))
+    }
+
+    suspend fun monitors(): List<Monitor> = getArray("/api/monitors").map {
+        Monitor(
+            it.getString("name"),
+            it.optInt("width", 0).takeIf { w -> w > 0 },
+            it.optInt("height", 0).takeIf { h -> h > 0 },
+            it.getBoolean("enabled"),
+        )
+    }
+
+    /** Switches a monitor ("on", "off" or "toggle"); returns whether it is lit afterwards. */
+    suspend fun setMonitor(name: String, op: String): Boolean {
+        val url = settings().baseUrl + "/api/monitors/" + android.net.Uri.encode(name) + "/" + op
+        val text = call(Request.Builder().url(url).post("".toRequestBody(null)).build())
+        return try {
+            JSONObject(text).getBoolean("enabled")
+        } catch (e: JSONException) {
+            throw IllegalStateException("Unexpected reply from the server")
+        }
+    }
+
+    suspend fun launchApp(command: String) {
+        val body = JSONObject().put("command", command).toString()
+            .toRequestBody("application/json".toMediaType())
+        call(Request.Builder().url(settings().baseUrl + "/launch_app").post(body).build())
+    }
+
+    private suspend fun getArray(path: String): List<JSONObject> {
+        val text = call(Request.Builder().url(settings().baseUrl + path).build())
+        try {
+            val array = JSONArray(text)
+            return List(array.length()) { array.getJSONObject(it) }
+        } catch (e: JSONException) {
+            throw IllegalStateException("Unexpected reply from the server (is it patched with the API routes?)")
+        }
+    }
+
+    private suspend fun call(request: Request): String = withContext(Dispatchers.IO) {
+        http.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            when {
+                response.code == 401 -> throw IllegalStateException("Unauthorized: check the token")
+                // the server explains itself ({"error": "..."}), e.g. why a monitor cannot be switched off
+                !response.isSuccessful -> throw IllegalStateException(serverError(text) ?: "Server answered ${response.code}")
+            }
+            text
+        }
+    }
+
+    private fun serverError(body: String): String? = try {
+        JSONObject(body).optString("error").ifBlank { null }
+    } catch (e: JSONException) {
+        null
+    }
+}
