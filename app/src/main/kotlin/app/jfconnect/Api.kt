@@ -89,10 +89,15 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
     }
 
     private suspend fun call(request: Request): String = withContext(Dispatchers.IO) {
-        http.newCall(request).execute().use { response ->
+        val response = try {
+            http.newCall(request).execute()
+        } catch (e: javax.net.ssl.SSLException) {
+            throw IllegalStateException("The PC's certificate is not the one this phone was paired with: pair again")
+        }
+        response.use { response ->
             val text = response.body?.string().orEmpty()
             when {
-                response.code == 401 -> throw IllegalStateException("Unauthorized: check the token")
+                response.code == 401 -> throw IllegalStateException("Unauthorized: pair this phone again")
                 // the server explains itself ({"error": "..."}), e.g. why a monitor cannot be switched off
                 !response.isSuccessful -> throw IllegalStateException(serverError(text) ?: "Server answered ${response.code}")
             }

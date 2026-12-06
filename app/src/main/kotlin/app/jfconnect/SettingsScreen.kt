@@ -17,7 +17,11 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -35,7 +38,37 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
     val link by app.client.link.collectAsState()
     var host by remember { mutableStateOf(saved.host) }
     var port by remember { mutableStateOf(saved.port.toString()) }
-    var token by remember { mutableStateOf(saved.token) }
+    var pasted by remember { mutableStateOf("") }
+    var pairing by remember { mutableStateOf(false) }
+    var pairMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    fun pairWith(text: String) {
+        val invite = parseInvite(text)
+        if (invite == null) {
+            pairMessage = "That is not a jfremote pairing link"
+            return
+        }
+        pairing = true
+        pairMessage = "Pairing…"
+        scope.launch {
+            try {
+                val result = pairWithServer(app.pairingClient(), invite, android.os.Build.MODEL)
+                host = invite.host
+                port = invite.port.toString()
+                pasted = ""
+                app.applySettings(
+                    app.settings.value.copy(host = invite.host, port = invite.port, token = result.token, pin = invite.fingerprint),
+                )
+                pairMessage = "Paired as ${result.name} (${if (result.permissions == "view") "view only" else "full control"})"
+            } catch (e: Exception) {
+                pairMessage = e.message ?: "Pairing failed"
+            } finally {
+                pairing = false
+            }
+        }
+    }
     var invert by remember { mutableStateOf(saved.invertScroll) }
     var volume by remember { mutableStateOf(saved.volumeKeys) }
     var air by remember { mutableStateOf(saved.airSensitivity.toFloat()) }
@@ -67,14 +100,38 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Text(
+                if (saved.configured) "Paired with this PC (certificate ${saved.pin.take(16).chunked(4).joinToString(" ")}…)"
+                else "Not paired: run `python jfremote.py pair` on the PC and scan the QR code",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(
+                enabled = !pairing,
+                onClick = { scanQr(context, ::pairWith) { pairMessage = it } },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Scan the pairing QR") }
             OutlinedTextField(
-                value = token,
-                onValueChange = { token = it.trim() },
-                label = { Text("Token (api_token in jfremote.ini)") },
+                value = pasted,
+                onValueChange = { pasted = it.trim() },
+                label = { Text("Or paste the pairing link") },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
+            OutlinedButton(
+                enabled = !pairing && pasted.isNotBlank(),
+                onClick = { pairWith(pasted) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Pair with the link") }
+            if (saved.configured) {
+                OutlinedButton(
+                    onClick = {
+                        app.applySettings(app.settings.value.copy(token = "", pin = ""))
+                        pairMessage = "Forgot this PC"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Forget this PC") }
+            }
+            pairMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Invert two-finger scroll", Modifier.weight(1f))
                 Switch(checked = invert, onCheckedChange = { invert = it })
@@ -98,7 +155,16 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
             Button(
                 enabled = host.isNotBlank() && portNumber != null,
                 onClick = {
-                    app.applySettings(Settings(host, portNumber ?: 5000, token, invert, volume, air.toInt(), saved.airEnabled, dragModifier))
+                    app.applySettings(
+                        app.settings.value.copy(
+                            host = host,
+                            port = portNumber ?: 5000,
+                            invertScroll = invert,
+                            volumeKeys = volume,
+                            airSensitivity = air.toInt(),
+                            dragModifier = dragModifier,
+                        ),
+                    )
                     onDone()
                 },
                 modifier = Modifier.fillMaxWidth(),
