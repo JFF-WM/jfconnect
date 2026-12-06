@@ -100,7 +100,15 @@ private fun Root(app: JfconnectApp) {
     ) { padding ->
         NavHost(nav, startDestination = start, modifier = Modifier.padding(padding)) {
             composable("remote") {
-                RemoteScreen(app, onMenu = { nav.navigate("menu") }, onSettings = { nav.navigate("settings") })
+                RemoteScreen(
+                    app,
+                    onMenu = { nav.navigate("menu") },
+                    onWindows = { nav.navigate("windows") },
+                    onSettings = { nav.navigate("settings") },
+                )
+            }
+            composable("windows") {
+                WindowsScreen(app, onBack = { nav.popBackStack() }, onFocused = { nav.popBackStack() })
             }
             composable("menu") {
                 MenuScreen(
