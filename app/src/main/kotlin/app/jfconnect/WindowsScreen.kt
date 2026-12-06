@@ -164,7 +164,9 @@ private fun WindowCard(
             Modifier.fillMaxWidth().aspectRatio(THUMB_ASPECT).background(ThumbBackground),
             contentAlignment = Alignment.Center,
         ) {
-            if (frame != null) {
+            if (window.private) {
+                Text("Private window", style = MaterialTheme.typography.labelLarge)
+            } else if (frame != null) {
                 Image(
                     bitmap = frame,
                     contentDescription = window.title,
@@ -193,7 +195,7 @@ private fun WindowCard(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    window.title.ifBlank { window.appId },
+                    if (window.private) "Private window" else window.title.ifBlank { window.appId },
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

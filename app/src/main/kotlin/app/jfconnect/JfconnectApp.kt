@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 class JfconnectApp : Application(), ImageLoaderFactory {
     private lateinit var prefs: Prefs
     private lateinit var http: OkHttpClient
+    private lateinit var plain: OkHttpClient
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     lateinit var settings: MutableStateFlow<Settings>
@@ -47,7 +48,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         settings = MutableStateFlow(prefs.load())
 
         // the token only goes to the jfremote server, never to the image hosts the menu cards use
-        http = OkHttpClient.Builder()
+        plain = OkHttpClient.Builder().build()
+        // the PC is reached over TLS pinned to the certificate from the pairing QR, nothing else is trusted
+        http = pinnedClient(plain) { settings.value.pin }.newBuilder()
             .addInterceptor(Interceptor { chain ->
                 val s = settings.value
                 val request = chain.request()
@@ -67,6 +70,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         windows = WindowStream(scope, sockets) { settings.value }
     }
 
+    /** The plain client the pairing request starts from; it pins the QR's fingerprint itself. */
+    fun pairingClient(): OkHttpClient = plain
+
     /** Remembers the air mouse switch (no reconnect, unlike [applySettings]). */
     fun setAirEnabled(on: Boolean) {
         val s = settings.value.copy(airEnabled = on)
@@ -80,8 +86,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         client.start(s)
     }
 
+    // the PC's own icons go through the pinned client, menu and Steam pictures through the normal one
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient(http)
+        .callFactory(SplitCalls(http, plain) { url -> settings.value.let { url.host == it.host && url.port == it.port } })
         .components { add(SvgDecoder.Factory()) }
         .crossfade(true)
         .build()

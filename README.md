@@ -5,14 +5,17 @@ No WebView, no HTML. It talks to the server's `/ws` websocket and to a few JSON 
 
 ## Setup
 
-1. On the PC, run the jfremote server (it already has the API routes, no patch is needed).
-2. Put a token in `~/.config/jfremote.ini`:
-   `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` -> `api_token = "..."`
-   Restart jfremote.
-3. Open this folder in Android Studio (it creates the Gradle wrapper jar and `local.properties`), run on the phone.
-4. Settings screen: PC address, port 5000, the token.
+1. On the PC, run the jfremote server (it serves https; the app no longer speaks plain http).
+2. Open this folder in Android Studio (it creates the Gradle wrapper jar and `local.properties`), run on the phone.
+3. On the PC run `python jfremote.py pair`: it shows a QR code that works once, for 2 minutes.
+4. Settings screen: **Scan the pairing QR** (or paste the pairing link the PC prints). The phone gets its
+   own token and remembers the PC's certificate fingerprint; it reconnects by itself from then on.
+   Only a new install, or a phone revoked with `python jfremote.py revoke`, has to pair again.
 
-The phone must be inside `local_network_range` from the ini.
+The phone must be inside `local_network_range` from the ini. The app trusts only the certificate the QR
+named, so a fake server on the network cannot take its place. A phone paired with `--view-only` can see
+the windows but cannot control the PC. Windows of apps listed in `private_apps` show as a "Private
+window" card, without picture or title. Scanning uses Google's code scanner (Play services).
 
 ## Gestures
 

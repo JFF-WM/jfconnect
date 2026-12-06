@@ -132,7 +132,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
         }
         _link.value = Link.Connecting
         try {
-            val request = Request.Builder().url("ws://${settings.host}:${settings.port}/ws").apply {
+            val request = Request.Builder().url(settings.wsUrl("/ws")).apply {
                 if (settings.token.isNotBlank()) header("Authorization", "Bearer ${settings.token}")
             }.build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -210,13 +210,17 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            val unauthorized = response?.code == 401
+            val code = response?.code
+            val tls = t is javax.net.ssl.SSLException
             val reason = when {
-                unauthorized -> "Unauthorized: check the token"
+                code == 401 -> "Unauthorized: pair this phone again"
+                code == 403 -> "This phone can only view windows"
+                code == 429 -> "Too many failed attempts: try again later"
+                tls -> "The PC's certificate is not the one this phone was paired with: pair again"
                 response != null -> "Server answered ${response.code}"
                 else -> t.message ?: "Connection failed"
             }
-            lost(gen, reason, retryable = !unauthorized)
+            lost(gen, reason, retryable = code != 401 && code != 403 && code != 429 && !tls)
         }
     }
 }

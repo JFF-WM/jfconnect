@@ -30,6 +30,8 @@ data class WindowEntry(
     val minimized: Boolean,
     val output: String?,
     val workspace: Int?,
+    /** A private app's window: the server sends no title and no picture. */
+    val private: Boolean = false,
 )
 
 /**
@@ -119,7 +121,7 @@ class WindowStream(
         _link.value = Link.Connecting
         try {
             val request = Request.Builder()
-                .url("ws://${s.host}:${s.port}/ws/windows?w=$w&h=$h&fps=$fps")
+                .url(s.wsUrl("/ws/windows?w=$w&h=$h&fps=$fps"))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -158,12 +160,13 @@ class WindowStream(
                     minimized = w.optBoolean("minimized"),
                     output = if (w.isNull("output")) null else w.optString("output"),
                     workspace = if (w.isNull("workspace")) null else w.optInt("workspace"),
+                    private = w.optBoolean("private"),
                 )
             }
             _error.value = null
             _windows.value = list
             // a window that is gone takes its picture with it
-            val alive = list.mapTo(HashSet()) { it.id }
+            val alive = list.filterNot { it.private }.mapTo(HashSet()) { it.id }
             _frames.update { old -> old.filterKeys { it in alive } }
         }
         if (json.has("error")) _error.value = json.optString("error")
@@ -201,13 +204,17 @@ class WindowStream(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            val unauthorized = response?.code == 401
+            val code = response?.code
+            val tls = t is javax.net.ssl.SSLException
             val reason = when {
-                unauthorized -> "Unauthorized: check the token"
+                code == 401 -> "Unauthorized: pair this phone again"
+                code == 403 -> "This phone can only view windows"
+                code == 429 -> "Too many failed attempts: try again later"
+                tls -> "The PC's certificate is not the one this phone was paired with: pair again"
                 response != null -> "Server answered ${response.code}"
                 else -> t.message ?: "Connection failed"
             }
-            lost(gen, reason, retryable = !unauthorized)
+            lost(gen, reason, retryable = code != 401 && code != 403 && code != 429 && !tls)
         }
     }
 }
