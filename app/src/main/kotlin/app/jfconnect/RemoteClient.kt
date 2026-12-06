@@ -63,6 +63,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
 
     // replies carry no id, but the server answers in order, so the oldest waiter gets the next array
     private val cursorWaiters = ConcurrentLinkedQueue<CompletableDeferred<Pair<Double, Double>?>>()
+    private val clipboardWaiters = ConcurrentLinkedQueue<CompletableDeferred<String?>>()
 
     @Synchronized
     fun start(s: Settings) {
@@ -121,6 +122,18 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
         }
     }
 
+    /** The text on the PC's clipboard ("" when empty); null when the PC did not answer or could not read it. */
+    suspend fun pcClipboard(): String? {
+        val waiter = CompletableDeferred<String?>()
+        clipboardWaiters.add(waiter)
+        try {
+            if (!send("get_clipboard")) return null
+            return withTimeoutOrNull(4000) { waiter.await() }
+        } finally {
+            clipboardWaiters.remove(waiter)
+        }
+    }
+
     private fun open() {
         generation++
         socket?.cancel()
@@ -143,6 +156,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
 
     private fun failWaiters() {
         while (true) cursorWaiters.poll()?.complete(null) ?: break
+        while (true) clipboardWaiters.poll()?.complete(null) ?: break
     }
 
     @Synchronized
@@ -181,8 +195,10 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                         scrollSteps = if (steps <= 0) old.scrollSteps else steps,
                     )
                 }
+                value.has("clipboard") -> clipboardWaiters.poll()?.complete(value.optString("clipboard"))
                 value.has("error") -> {
                     val error = value.optString("error")
+                    if (error.startsWith("Failed to read the clipboard")) clipboardWaiters.poll()?.complete(null)
                     if (error.startsWith("Failed to get cursor position")) cursorWaiters.poll()?.complete(null)
                     _events.tryEmit(error)
                 }
