@@ -118,6 +118,7 @@ private fun Root(app: JfconnectApp) {
                     onSteam = { nav.navigate("steam") },
                     onCommands = { nav.navigate("commands") },
                     onMonitors = { nav.navigate("monitors") },
+                    onClipboard = { nav.navigate("clipboard") },
                 )
             }
             composable("apps") {
@@ -126,6 +127,7 @@ private fun Root(app: JfconnectApp) {
             composable("steam") { SteamScreen(app, onBack = { nav.popBackStack() }) }
             composable("commands") { CommandsScreen(app, onBack = { nav.popBackStack() }) }
             composable("monitors") { MonitorsScreen(app, onBack = { nav.popBackStack() }) }
+            composable("clipboard") { ClipboardScreen(app, onBack = { nav.popBackStack() }) }
             composable("settings") {
                 SettingsScreen(app, onDone = {
                     // first run has nothing to go back to

@@ -67,6 +67,7 @@ fun MenuScreen(
     onSteam: () -> Unit,
     onCommands: () -> Unit,
     onMonitors: () -> Unit,
+    onClipboard: () -> Unit,
 ) {
     val settings by app.settings.collectAsState()
     var cards by remember { mutableStateOf<Loaded<List<MenuCard>>>(Loaded.Loading) }
@@ -109,6 +110,9 @@ fun MenuScreen(
             }
             item {
                 IconCard("Monitors", "file:///android_asset/icons/monitors.svg", onClick = onMonitors)
+            }
+            item {
+                IconCard("Clipboard", "file:///android_asset/icons/clipboard.svg", onClick = onClipboard)
             }
             when (val state = cards) {
                 Loaded.Loading -> Unit
