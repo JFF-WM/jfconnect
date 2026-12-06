@@ -1,0 +1,60 @@
+# jfconnect
+
+Native Kotlin + Jetpack Compose client for the jfremote server, a remote control for the jff compositor.
+No WebView, no HTML. It talks to the server's `/ws` websocket and to a few JSON routes.
+
+## Setup
+
+1. On the PC, run the jfremote server (it already has the API routes, no patch is needed).
+2. Put a token in `~/.config/jfremote.ini`:
+   `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` -> `api_token = "..."`
+   Restart jfremote.
+3. Open this folder in Android Studio (it creates the Gradle wrapper jar and `local.properties`), run on the phone.
+4. Settings screen: PC address, port 5000, the token.
+
+The phone must be inside `local_network_range` from the ini.
+
+## Gestures
+
+- one finger: move the pointer; short tap: left click
+- two fingers: scroll (`scroll_speed` wheel notches per move; Settings can invert it)
+- three finger tap: right click
+- arrows, Up/Down/Left/Right repeat while held
+- phone volume keys change the PC volume while the remote screen is open
+
+Differences: a tap only clicks if the finger barely moved; typed symbols such as `!` or `?` now send Shift
+(the web UI sent the bare key); Left/Right repeat like Up/Down.
+
+## Not verified
+
+Written without an Android SDK: nothing here was compiled or run. Most likely places to need a fix:
+the touchpad loop (`Touchpad.kt`), the hidden keyboard field (`RemoteScreen.kt`, Backspace relies on a
+sentinel character), SVG rendering of `menu.svg` through Coil, and on the server `before_websocket` +
+`abort(401)` (Quart 0.18.4).
+
+## Air mouse
+
+Switch "Air mouse" on in the remote screen and point the top edge of the phone at the PC screen: turning
+it moves the pointer sideways, tipping it moves it up and down. While it is on, the volume keys click
+(up = left, down = right) and a finger on the touch area freezes the pointer, so tapping does not shake
+the cursor. The switch is remembered until you turn it off. While it is on, one finger dragging up or down on the touch area scrolls (a tap still clicks). Sensitivity is in Settings. It uses the same `move_cursor` / `get_cursor_position` commands as the touch area.
+
+## Monitors
+
+Menu → Monitors lists every monitor jff knows and lets you switch each one on or off (jff's
+`output on|off|toggle`), or keep just one with "Only this". It is for watching something from the
+couch on a multi monitor desk. The choice lasts until jff reloads its config, and jff always keeps
+one monitor lit. The server needs the jff build that has the `output` command and offers
+`GET /api/monitors` and `POST /api/monitors/<name>/<on|off|toggle>`.
+
+## Dragging windows
+
+The remote screen has a **Drag a window** switch. Switched on, the PC gets the modifier key and the
+left mouse button held down (jff `hold-key` and `click-hold`), so moving the pointer with the touch
+area (or the air mouse) carries the window under it, like holding Super and dragging with a mouse.
+Switch it off to drop the window. Taps do not click while it is on.
+
+Settings → "Key held to drag windows" picks the modifier (Super, Alt, Ctrl or Shift); it has to be
+the key your jff config uses for moving windows. The keys are let go when you switch off, leave the
+remote screen, close the app or lose the connection, and the server lets go by itself when the
+pointer has not moved for 30 seconds.
