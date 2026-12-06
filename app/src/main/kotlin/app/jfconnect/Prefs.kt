@@ -23,6 +23,8 @@ data class Settings(
     val airEnabled: Boolean = false,
     /** Held together with the left button to drag a window (the compositor's "move window" key). */
     val dragModifier: String = "super",
+    /** Folder on the PC for files sent from the phone (Share menu, Commands). Empty: the server's own choice. */
+    val uploadFolder: String = "",
 ) {
     val configured: Boolean get() = host.isNotBlank() && token.isNotBlank() && pin.isNotBlank()
     val baseUrl: String get() = "https://$host:$port"
@@ -42,6 +44,7 @@ class Prefs(context: Context) {
         airSensitivity = sp.getInt("air_sensitivity", 2500),
         airEnabled = sp.getBoolean("air_enabled", false),
         dragModifier = (sp.getString("drag_modifier", null) ?: "super").takeIf { id -> DRAG_MODIFIERS.any { it.first == id } } ?: "super",
+        uploadFolder = sp.getString("upload_folder", "") ?: "",
     )
 
     fun save(s: Settings) = sp.edit {
@@ -54,5 +57,6 @@ class Prefs(context: Context) {
         putInt("air_sensitivity", s.airSensitivity)
         putBoolean("air_enabled", s.airEnabled)
         putString("drag_modifier", s.dragModifier)
+        putString("upload_folder", s.uploadFolder)
     }
 }

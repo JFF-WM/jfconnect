@@ -45,6 +45,18 @@ server's `type_text` command, which pastes it: it puts the text on the PC clipbo
 restarted for that. While you dictate, the interim words are typed as they come and corrected with
 Backspace when the final text arrives.
 
+## Send to PC (share sheet)
+
+jfconnect shows up as **Send to PC** in Android's share sheet: take a screenshot (or open a photo, a PDF,
+any file), tap Share, pick Send to PC. A small card shows the progress over the app you came from and
+closes by itself. Several files at once work too. Text and links go to the PC clipboard instead.
+
+Where the files land is chosen in Settings, **Folder on the PC for files you send**. Empty uses the
+server's default (`upload_dir` of `jfremote.ini`, else `~/Downloads`); a relative path is inside the PC's
+home folder, and the folder is created when missing. A file never replaces one with the same name
+(`shot.png` becomes `shot (1).png`). Files up to 11 MB. The Commands screen's upload button uses the
+same folder. The server has to be updated and restarted.
+
 ## Air mouse
 
 Switch "Air mouse" on in the remote screen and point the top edge of the phone at the PC screen: turning

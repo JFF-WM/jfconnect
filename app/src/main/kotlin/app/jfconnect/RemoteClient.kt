@@ -1,6 +1,8 @@
 package app.jfconnect
 
+import android.util.Base64
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,6 +34,9 @@ sealed interface Link {
     data object Connected : Link
     data class Failed(val reason: String) : Link
 }
+
+/** The server's answer to one uploaded file: [text] is what it said (where it saved the file, or why it did not). */
+data class UploadResult(val ok: Boolean, val text: String)
 
 /** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server. */
 data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3)
@@ -64,6 +70,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     // replies carry no id, but the server answers in order, so the oldest waiter gets the next array
     private val cursorWaiters = ConcurrentLinkedQueue<CompletableDeferred<Pair<Double, Double>?>>()
     private val clipboardWaiters = ConcurrentLinkedQueue<CompletableDeferred<String?>>()
+    private val uploadWaiters = ConcurrentLinkedQueue<CompletableDeferred<UploadResult>>()
 
     @Synchronized
     fun start(s: Settings) {
@@ -106,6 +113,25 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     fun sendObject(command: String, args: JSONObject): Boolean {
         val msg = JSONObject().put("command", command).put("args", args)
         return socket?.send(msg.toString()) ?: false
+    }
+
+    /**
+     * Sends one file and waits for the server to say it is saved. [folder] is a folder on the PC
+     * (empty: the server's default). One file at a time: the answers carry no id, they arrive in order.
+     */
+    suspend fun upload(filename: String, bytes: ByteArray, folder: String): UploadResult {
+        if (!awaitConnected(10_000)) return UploadResult(false, "Not connected to the PC")
+        val data = withContext(Dispatchers.Default) { Base64.encodeToString(bytes, Base64.NO_WRAP) }
+        val args = JSONObject().put("filename", filename).put("file_data", data)
+        if (folder.isNotBlank()) args.put("folder", folder.trim())
+        val waiter = CompletableDeferred<UploadResult>()
+        uploadWaiters.add(waiter)
+        try {
+            if (!sendObject("upload_file", args)) return UploadResult(false, "Could not send the file: connection lost or file too big")
+            return withTimeoutOrNull(60_000) { waiter.await() } ?: UploadResult(false, "The PC did not answer")
+        } finally {
+            uploadWaiters.remove(waiter)
+        }
     }
 
     /** Where the server thinks the pointer is; unless [quiet] also makes the server enlarge the cursor for a while. */
@@ -157,6 +183,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     private fun failWaiters() {
         while (true) cursorWaiters.poll()?.complete(null) ?: break
         while (true) clipboardWaiters.poll()?.complete(null) ?: break
+        while (true) uploadWaiters.poll()?.complete(UploadResult(false, "Connection lost")) ?: break
     }
 
     @Synchronized
@@ -200,9 +227,15 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                     val error = value.optString("error")
                     if (error.startsWith("Failed to read the clipboard")) clipboardWaiters.poll()?.complete(null)
                     if (error.startsWith("Failed to get cursor position")) cursorWaiters.poll()?.complete(null)
-                    _events.tryEmit(error)
+                    // an upload that someone is waiting for is answered there, not in a snackbar
+                    val upload = error.startsWith("Failed to upload file") || error.startsWith("Invalid arguments for upload_file")
+                    if (!(upload && uploadWaiters.poll()?.complete(UploadResult(false, error)) == true)) _events.tryEmit(error)
                 }
-                value.has("message") -> _events.tryEmit(value.optString("message"))
+                value.has("message") -> {
+                    val message = value.optString("message")
+                    val upload = message.startsWith("File uploaded successfully")
+                    if (!(upload && uploadWaiters.poll()?.complete(UploadResult(true, message)) == true)) _events.tryEmit(message)
+                }
             }
         }
     }
