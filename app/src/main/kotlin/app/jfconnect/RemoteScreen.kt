@@ -1,11 +1,17 @@
 package app.jfconnect
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,8 +57,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-
-private fun RowScope.keyMod() = Modifier.weight(1f).height(48.dp)
 
 // the field always holds this one invisible character, so a Backspace on an "empty" field still
 // reaches onValueChange as a shorter text
@@ -127,18 +131,27 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
 
     Box(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             StatusRow(link, settings, onRetry = { client.start(settings) }, onSettings = onSettings)
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                val size = Modifier.size(56.dp)
-                AssetIcon("app/menu.svg", size.clickable(onClick = onMenu))
-                AssetIcon("app/windows.svg", size.clickable(onClick = onWindows))
-                AssetIcon("app/expo.svg", size.clickable { client.send("overview") })
-                AssetIcon("app/fullscreen.svg", size.clickable { client.send("press_key", "KEY_F11") })
-                AssetIcon("app/close.svg", size.clickable { client.send("close_view") })
+            // quick actions; the menu is the hero tile
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val tile = Modifier.weight(1f).height(68.dp)
+                ActionTile(
+                    "Menu", "app/menu.svg", tile, iconSize = 34.dp,
+                    color = Gruv.Aqua, pressedColor = Gruv.AquaDown, onClick = onMenu,
+                )
+                ActionTile("Windows", "app/windows.svg", tile, iconSize = 28.dp, onClick = onWindows)
+                ActionTile("Overview", "app/expo.svg", tile, iconSize = 28.dp) { client.send("overview") }
+                ActionTile("Fullscreen", "app/fullscreen.svg", tile, iconSize = 37.dp) {
+                    client.send("press_key", "KEY_F11")
+                }
+                ActionTile(
+                    "Close", "app/close.svg", tile, iconSize = 44.dp,
+                    color = Gruv.Red.copy(alpha = 0.18f), pressedColor = Gruv.Red.copy(alpha = 0.38f),
+                ) { client.send("close_view") }
             }
 
             Touchpad(
@@ -150,56 +163,78 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                 onTouch = { air.paused = it },
             )
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (airOn) "Air mouse: volume up/down click" else "Air mouse (point the phone)",
-                    style = MaterialTheme.typography.bodyMedium,
+            // the two modes, side by side
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToggleCard(
+                    title = "Air mouse",
+                    caption = if (airOn) "Vol keys click" else "Point the phone",
+                    icon = "app/air.svg",
+                    checked = settings.airEnabled,
+                    onChange = { app.setAirEnabled(it) },
                     modifier = Modifier.weight(1f),
                 )
-                Switch(checked = settings.airEnabled, onCheckedChange = { app.setAirEnabled(it) })
-            }
-
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (dragging) "Dragging: move the pointer, switch off to drop"
-                    else "Drag a window (holds ${dragModifierLabel(settings.dragModifier)} + left button)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
+                ToggleCard(
+                    title = "Drag window",
+                    caption = if (dragging) "Switch off to drop" else "${dragModifierLabel(settings.dragModifier)} + click",
+                    icon = "app/drag.svg",
                     checked = dragging,
                     enabled = link == Link.Connected,
-                    onCheckedChange = { setDragging(it) },
+                    onChange = { setDragging(it) },
+                    modifier = Modifier.weight(1f),
                 )
             }
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                KeyButton("PGUp", keyMod()) { client.send("press_key", "KEY_PAGEUP") }
-                KeyButton("Back", keyMod()) { client.send("press_key", "KEY_BACK") }
-                KeyButton("Forward", keyMod()) { client.send("press_key", "KEY_FORWARD") }
-                KeyButton("PGDN", keyMod()) { client.send("press_key", "KEY_PAGEDOWN") }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HoldKey("↑", "KEY_UP", client, keyMod())
-                HoldKey("←", "KEY_LEFT", client, keyMod())
-                KeyButton("Enter", keyMod()) { client.send("press_key", "KEY_ENTER") }
-                HoldKey("→", "KEY_RIGHT", client, keyMod())
-                HoldKey("↓", "KEY_DOWN", client, keyMod())
-            }
+            // navigation: round pad on the left, page and history keys on the right
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                KeyButton("Vol −", keyMod()) { client.send("voldown") }
-                AssetIcon(
-                    "app/keyboard.svg",
-                    Modifier.size(64.dp).clickable {
+                DPad(client, Modifier.size(152.dp))
+                Column(Modifier.weight(1f).height(152.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlyphKey("Page Up", Glyph.DoubleUp, Modifier.weight(1f).fillMaxHeight()) {
+                            client.send("press_key", "KEY_PAGEUP")
+                        }
+                        GlyphKey("Page Down", Glyph.DoubleDown, Modifier.weight(1f).fillMaxHeight()) {
+                            client.send("press_key", "KEY_PAGEDOWN")
+                        }
+                    }
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlyphKey("Back", Glyph.Left, Modifier.weight(1f).fillMaxHeight()) {
+                            client.send("press_key", "KEY_BACK")
+                        }
+                        GlyphKey("Forward", Glyph.Right, Modifier.weight(1f).fillMaxHeight()) {
+                            client.send("press_key", "KEY_FORWARD")
+                        }
+                    }
+                }
+            }
+
+            // volume either side of the keyboard button; volume repeats while held
+            Row(
+                Modifier.fillMaxWidth().height(56.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RepeatKey(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), onTick = { client.send("voldown") }) {
+                    Text("Vol −", color = Gruv.Cream, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                RemoteKey(
+                    Modifier.width(76.dp).fillMaxHeight(),
+                    shape = RoundedCornerShape(28.dp),
+                    color = Gruv.Aqua,
+                    pressedColor = Gruv.AquaDown,
+                    onClick = {
                         focus.requestFocus()
                         keyboard?.show()
                     },
-                )
-                KeyButton("Vol +", keyMod()) { client.send("volup") }
+                ) {
+                    AssetIcon("app/keyboard.svg", Modifier.size(32.dp))
+                }
+                RepeatKey(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), onTick = { client.send("volup") }) {
+                    Text("Vol +", color = Gruv.Cream, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -229,24 +264,45 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
 @Composable
 private fun StatusRow(link: Link, settings: Settings, onRetry: () -> Unit, onSettings: () -> Unit) {
     val (color, text) = when (link) {
-        Link.Connected -> Color(0xFF8EC07C) to "Connected to ${settings.host}"
-        Link.Connecting -> Color(0xFFFABD2F) to "Connecting…"
-        Link.Disconnected -> Color(0xFF928374) to if (settings.configured) "Disconnected" else "Not set up"
-        is Link.Failed -> Color(0xFFFB4934) to link.reason
+        Link.Connected -> Gruv.Green to "Connected to ${settings.host}"
+        Link.Connecting -> Gruv.Yellow to "Connecting…"
+        Link.Disconnected -> Gruv.Gray to if (settings.configured) "Disconnected" else "Not set up"
+        is Link.Failed -> Gruv.Red to link.reason
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            modifier = Modifier.weight(1f).padding(start = 8.dp),
-        )
-        if (link is Link.Failed || link == Link.Disconnected) {
-            TextButton(onClick = onRetry) { Text("Retry") }
+    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .weight(1f)
+                .height(40.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Gruv.Panel)
+                .border(1.dp, Gruv.Hairline, RoundedCornerShape(50))
+                .padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // a soft halo behind the dot
+            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(16.dp).clip(CircleShape).background(color.copy(alpha = 0.22f)))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+            }
+            Text(
+                text,
+                color = Gruv.Cream,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+            )
+            if (link is Link.Failed || link == Link.Disconnected) {
+                TextButton(onClick = onRetry) { Text("Retry", color = Gruv.AquaLight) }
+            }
         }
-        IconButton(onClick = onSettings) {
-            Icon(Icons.Default.SettingsIcon, contentDescription = "Settings")
+        RemoteKey(
+            Modifier.padding(start = 10.dp).size(40.dp),
+            shape = CircleShape,
+            onClick = onSettings,
+        ) {
+            Icon(Icons.Default.SettingsIcon, contentDescription = "Settings", tint = Gruv.Cream, modifier = Modifier.size(22.dp))
         }
     }
 }
