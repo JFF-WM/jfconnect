@@ -33,17 +33,17 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
-import kotlin.math.sign
 
 private const val CLICK_MS = 200L
 
-// air mouse: finger travel (dp) for one scroll step, which turns the wheel scroll_speed notches
-private const val SCROLL_STEP_DP = 14f
+// finger travel (dp) that turns the wheel one notch when scroll_speed is 1 (scroll_speed 3: 1 notch per 3.3 dp)
+private const val SCROLL_DP_PER_NOTCH = 10f
 
 /** Finger travel (already scaled to pointer pixels) not sent to the server yet. */
 private class PadMotion {
     var x = 0.0
     var y = 0.0
+    var scroll = 0f // finger travel in dp, negative is up, not turned into notches yet
     var eventMs = 0L // uptime of the oldest finger event not sent yet (lag diagnosis)
 }
 
@@ -93,6 +93,17 @@ fun Touchpad(
                 client.noteInput(synchronized(motion) { motion.eventMs.also { motion.eventMs = 0L } })
                 client.send("move_cursor_rel", dx, dy)
             }
+            // the scroll travels the same way: one message with every notch since the last one
+            val perNotch = SCROLL_DP_PER_NOTCH / scrollSteps.coerceAtLeast(1)
+            val notches = synchronized(motion) {
+                val n = (motion.scroll / perNotch).toInt()
+                motion.scroll -= n * perNotch
+                n
+            }
+            if (notches != 0) {
+                val up = (notches < 0) != invert
+                client.send("scroll", if (up) "up" else "down", abs(notches))
+            }
             delay(10)
         }
     }
@@ -131,7 +142,12 @@ fun Touchpad(
                     var endTime = startTime
                     var fingers = 1
                     var travelled = 0f
-                    var scrollCarry = 0f
+                    synchronized(motion) { motion.scroll = 0f }
+
+                    fun scroll(dyDp: Float) {
+                        synchronized(motion) { motion.scroll += dyDp }
+                        moves.trySend(Unit)
+                    }
 
                     fun move(step: Offset, eventMs: Long) {
                         synchronized(motion) {
@@ -154,24 +170,13 @@ fun Touchpad(
                         when {
                             fingers >= 3 -> Unit
                             pressed.size == 2 -> {
-                                val dy = pressed.map { it.position.y - it.previousPosition.y }.average().toFloat() / density
-                                val up = if (invert) "down" else "up"
-                                val down = if (invert) "up" else "down"
-                                if (dy < -1f) client.send("scroll", up, scrollSteps)
-                                else if (dy > 1f) client.send("scroll", down, scrollSteps)
+                                scroll(pressed.map { it.position.y - it.previousPosition.y }.average().toFloat() / density)
                             }
                             pressed.size == 1 && fingers == 1 -> {
                                 val p = pressed[0]
                                 travelled += (p.position - p.previousPosition).getDistance()
                                 if (air) {
-                                    scrollCarry += (p.position.y - p.previousPosition.y) / density
-                                    val steps = (abs(scrollCarry) / SCROLL_STEP_DP).toInt()
-                                    if (steps > 0) {
-                                        // same direction as the two finger scroll
-                                        val direction = if ((scrollCarry < 0) != invert) "up" else "down"
-                                        client.send("scroll", direction, steps * scrollSteps)
-                                        scrollCarry -= sign(scrollCarry) * steps * SCROLL_STEP_DP
-                                    }
+                                    scroll((p.position.y - p.previousPosition.y) / density)
                                 } else {
                                     move(p.position - p.previousPosition, p.uptimeMillis)
                                 }
