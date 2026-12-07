@@ -11,6 +11,9 @@ fun dragModifierLabel(id: String) = DRAG_MODIFIERS.firstOrNull { it.first == id 
 /** What the server accepts for the monitors' scale (jfremote's `set_output_scale`). */
 val OUTPUT_SCALE_RANGE = 0.5..4.0
 
+/** The cursor sizes (px) the app offers while the pointer moves (jfremote's `set_cursor_size`, jff takes 1 to 512). */
+val CURSOR_SIZE_RANGE = 16..256
+
 /** What the user typed on the settings screen. */
 data class Settings(
     val host: String = "",
@@ -35,6 +38,8 @@ data class Settings(
     val outputScale: Double = 0.0,
     /** Hide the PC's panels while this app is connected (the server brings them back when the connection ends). */
     val hideLayers: Boolean = false,
+    /** Size (px) of the PC's cursor while the pointer moves, 0 for the size the PC is set to (`temporary_cursor_size`). */
+    val cursorSize: Int = 0,
     /** Reach the PC over Bluetooth (see [BluetoothBridge]) instead of [host] and [port]. */
     val bluetooth: Boolean = false,
     /** The PC's Bluetooth address, and the name Android knows it by, when [bluetooth]. */
@@ -70,6 +75,7 @@ class Prefs(context: Context) {
         uploadFolder = sp.getString("upload_folder", "") ?: "",
         outputScale = sp.getFloat("output_scale", 0f).toDouble().takeIf { it in OUTPUT_SCALE_RANGE } ?: 0.0,
         hideLayers = sp.getBoolean("hide_layers", false),
+        cursorSize = sp.getInt("cursor_size", 0).takeIf { it in CURSOR_SIZE_RANGE } ?: 0,
         bluetooth = sp.getBoolean("bluetooth", false),
         btAddress = sp.getString("bt_address", "") ?: "",
         btName = sp.getString("bt_name", "") ?: "",
@@ -88,6 +94,7 @@ class Prefs(context: Context) {
         putString("upload_folder", s.uploadFolder)
         putFloat("output_scale", s.outputScale.toFloat())
         putBoolean("hide_layers", s.hideLayers)
+        putInt("cursor_size", s.cursorSize)
         putBoolean("bluetooth", s.bluetooth)
         putString("bt_address", s.btAddress)
         putString("bt_name", s.btName)
