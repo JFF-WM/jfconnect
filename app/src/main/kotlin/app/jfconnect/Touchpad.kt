@@ -39,11 +39,15 @@ private const val CLICK_MS = 200L
 // finger travel (dp) that turns the wheel one notch when scroll_speed is 1 (scroll_speed 3: 1 notch per 3.3 dp)
 private const val SCROLL_DP_PER_NOTCH = 10f
 
+// zoom (jff's screen magnifier) in percent for each dp the distance between two fingers changes
+private const val ZOOM_PERCENT_PER_DP = 0.5f
+
 /** Finger travel (already scaled to pointer pixels) not sent to the server yet. */
 private class PadMotion {
     var x = 0.0
     var y = 0.0
     var scroll = 0f // finger travel in dp, negative is up, not turned into notches yet
+    var zoom = 0f // change of the distance between two fingers in dp, positive is apart, not turned into percent yet
     var eventMs = 0L // uptime of the oldest finger event not sent yet (lag diagnosis)
 }
 
@@ -52,6 +56,7 @@ private class PadMotion {
  *  - one finger moves the pointer (the finger's travel in dp * touchpad_speed, sent as `move_cursor_rel`)
  *  - a short tap is a left click
  *  - two fingers scroll (scroll_speed wheel notches per move, jff's `scroll`)
+ *  - two fingers spreading apart zoom the screen in, coming together zoom it out (jff's `zoom`)
  *  - a three finger tap is a right click
  *
  * With the air mouse on the gyroscope owns the pointer, so one finger dragging up or down scrolls
@@ -104,6 +109,13 @@ fun Touchpad(
                 val up = (notches < 0) != invert
                 client.send("scroll", if (up) "up" else "down", abs(notches))
             }
+            // and the zoom: one message with the whole percentage since the last one (jff takes whole numbers)
+            val zoomPercent = synchronized(motion) {
+                val n = (motion.zoom * ZOOM_PERCENT_PER_DP).toInt()
+                motion.zoom -= n / ZOOM_PERCENT_PER_DP
+                n
+            }
+            if (zoomPercent != 0) client.send("zoom", zoomPercent)
             delay(10)
         }
     }
@@ -142,10 +154,18 @@ fun Touchpad(
                     var endTime = startTime
                     var fingers = 1
                     var travelled = 0f
-                    synchronized(motion) { motion.scroll = 0f }
+                    synchronized(motion) {
+                        motion.scroll = 0f
+                        motion.zoom = 0f
+                    }
 
                     fun scroll(dyDp: Float) {
                         synchronized(motion) { motion.scroll += dyDp }
+                        moves.trySend(Unit)
+                    }
+
+                    fun zoom(spreadDp: Float) {
+                        synchronized(motion) { motion.zoom += spreadDp }
                         moves.trySend(Unit)
                     }
 
@@ -170,7 +190,14 @@ fun Touchpad(
                         when {
                             fingers >= 3 -> Unit
                             pressed.size == 2 -> {
-                                scroll(pressed.map { it.position.y - it.previousPosition.y }.average().toFloat() / density)
+                                val dy = pressed.map { it.position.y - it.previousPosition.y }.average().toFloat() / density
+                                // how much the fingers moved apart (+) or together (-) since the last event
+                                val spread = (
+                                    (pressed[0].position - pressed[1].position).getDistance() -
+                                        (pressed[0].previousPosition - pressed[1].previousPosition).getDistance()
+                                    ) / density
+                                // fingers moving apart or together zoom, fingers moving the same way scroll
+                                if (abs(spread) > abs(dy)) zoom(spread) else scroll(dy)
                             }
                             pressed.size == 1 && fingers == 1 -> {
                                 val p = pressed[0]
@@ -205,7 +232,7 @@ fun Touchpad(
             )
             airOn -> PadPill("Air mouse on · drag to scroll", Modifier.align(Alignment.TopCenter))
             else -> Text(
-                "move · tap to click · two fingers scroll · three right-click",
+                "move · tap to click · two fingers scroll or pinch to zoom · three right-click",
                 color = Gruv.Cream.copy(alpha = 0.38f),
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
