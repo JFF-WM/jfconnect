@@ -1,5 +1,9 @@
 package app.jfconnect
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
@@ -43,6 +48,33 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
     var pairMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var bluetooth by remember { mutableStateOf(saved.bluetooth) }
+    var btAddress by remember { mutableStateOf(saved.btAddress) }
+    var btName by remember { mutableStateOf(saved.btName) }
+    var btAllowed by remember { mutableStateOf(BluetoothBridge.hasPermission(context)) }
+    var btDevices by remember { mutableStateOf(BluetoothBridge.pairedDevices(context)) }
+    // the user said no to Android's question (it may not be shown again), and what waits for the answer
+    var btDenied by remember { mutableStateOf(false) }
+    var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val btPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        btAllowed = granted
+        btDenied = !granted
+        btDevices = BluetoothBridge.pairedDevices(context)
+        val next = afterPermission
+        afterPermission = null
+        if (granted) next?.invoke()
+    }
+
+    /** Runs [then] once Bluetooth may be used: now, or after Android's question is answered with yes. Not Bluetooth: now. */
+    fun needsBluetooth(then: () -> Unit) {
+        if (!bluetooth || BluetoothBridge.hasPermission(context)) {
+            btAllowed = true
+            then()
+        } else {
+            afterPermission = then
+            btPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+    }
 
     fun pairWith(text: String) {
         val invite = parseInvite(text)
@@ -50,20 +82,42 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
             pairMessage = "That is not a jfremote pairing link"
             return
         }
+        // over Bluetooth the QR says which adapter to look for; else the device picked in the list
+        val address = if (bluetooth) invite.btAddress.ifBlank { btAddress } else ""
+        if (bluetooth && address.isBlank()) {
+            pairMessage = "Pick the PC in the Bluetooth list first (this QR has no Bluetooth address: turn bluetooth on in jfremote.ini)"
+            return
+        }
         pairing = true
         pairMessage = "Pairing…"
         scope.launch {
             try {
-                val result = pairWithServer(app.pairingClient(), invite, android.os.Build.MODEL)
+                // the bridge must reach the PC before the pairing request goes through it
+                if (bluetooth) app.bridge.use(address)
+                val result = pairWithServer(app.pairingClient(), invite, android.os.Build.MODEL, viaBluetooth = bluetooth)
                 host = invite.host
                 port = invite.port.toString()
+                if (bluetooth) {
+                    btAddress = address
+                    btName = btDevices.firstOrNull { it.second.equals(address, ignoreCase = true) }?.first ?: btName
+                }
                 pasted = ""
                 app.applySettings(
-                    app.settings.value.copy(host = invite.host, port = invite.port, token = result.token, pin = invite.fingerprint),
+                    app.settings.value.copy(
+                        host = invite.host,
+                        port = invite.port,
+                        token = result.token,
+                        pin = invite.fingerprint,
+                        bluetooth = bluetooth,
+                        btAddress = btAddress,
+                        btName = btName,
+                    ),
                 )
                 pairMessage = "Paired as ${result.name} (${if (result.permissions == "view") "view only" else "full control"})"
             } catch (e: Exception) {
                 pairMessage = e.message ?: "Pairing failed"
+                // a failed pairing leaves the connection as it was
+                app.bridge.use(if (saved.bluetooth) saved.btAddress else null)
             } finally {
                 pairing = false
             }
@@ -74,6 +128,9 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
     var air by remember { mutableStateOf(saved.airSensitivity.toFloat()) }
     var dragModifier by remember { mutableStateOf(saved.dragModifier) }
     var uploadFolder by remember { mutableStateOf(saved.uploadFolder) }
+    var scaleOn by remember { mutableStateOf(saved.outputScale > 0) }
+    var outputScale by remember { mutableStateOf(if (saved.outputScale > 0) saved.outputScale.toFloat() else 1.5f) }
+    var hideLayers by remember { mutableStateOf(saved.hideLayers) }
 
     val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -83,24 +140,115 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it.trim() },
-                label = { Text("PC address (IP or name)") },
-                placeholder = { Text("192.168.50.10") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = port,
-                onValueChange = { port = it.filter(Char::isDigit) },
-                label = { Text("Port") },
-                singleLine = true,
-                isError = portNumber == null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Text("Connection to the PC")
+            listOf(false to "Network (Wi-Fi, IP address)", true to "Bluetooth").forEach { (isBluetooth, label) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        bluetooth = isBluetooth
+                        if (isBluetooth && !btAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            btPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                        }
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = bluetooth == isBluetooth,
+                        onClick = {
+                            bluetooth = isBluetooth
+                            if (isBluetooth && !btAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                btPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                            }
+                        },
+                    )
+                    Text(label)
+                }
+            }
+            if (bluetooth) {
+                Text(
+                    "Pair the PC with this phone in Android's Bluetooth settings first, then pick it here. " +
+                        "jfremote needs bluetooth = true in its ini. Slower than Wi-Fi: window thumbnails and file sends take longer. " +
+                        "Android asks for the \"Nearby devices\" permission: jfconnect only uses it to connect to the PC you pick, it does not scan.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (!btAllowed) {
+                    Text(
+                        if (btDenied) {
+                            "Android did not allow \"Nearby devices\", and Bluetooth cannot work without it. " +
+                                "Open the app settings > Permissions > Nearby devices > Allow, come back and tap Allow again."
+                        } else {
+                            "jfconnect needs the \"Nearby devices\" permission to use Bluetooth: tap Allow and answer Android's question. " +
+                                "If none appears, Android has stopped asking: use the app settings."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            // allowed meanwhile in Android's settings: nothing to ask
+                            if (BluetoothBridge.hasPermission(context)) {
+                                btAllowed = true
+                                btDevices = BluetoothBridge.pairedDevices(context)
+                            } else {
+                                btPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Allow Bluetooth for jfconnect") }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:${context.packageName}"),
+                                ),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Open the app settings") }
+                }
+                btDevices.forEach { (name, address) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            btAddress = address
+                            btName = name
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = btAddress.equals(address, ignoreCase = true),
+                            onClick = {
+                                btAddress = address
+                                btName = name
+                            },
+                        )
+                        Text("$name  ($address)")
+                    }
+                }
+                if (btAllowed && btDevices.isEmpty()) {
+                    Text("No paired Bluetooth devices: pair the PC in Android's settings.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (btAddress.isNotBlank() && btDevices.none { it.second.equals(btAddress, ignoreCase = true) }) {
+                    Text("Selected: ${btName.ifBlank { btAddress }} ($btAddress)", style = MaterialTheme.typography.bodySmall)
+                }
+            } else {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it.trim() },
+                    label = { Text("PC address (IP or name)") },
+                    placeholder = { Text("192.168.50.10") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { port = it.filter(Char::isDigit) },
+                    label = { Text("Port") },
+                    singleLine = true,
+                    isError = portNumber == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Text(
                 if (saved.configured) "Paired with this PC (certificate ${saved.pin.take(16).chunked(4).joinToString(" ")}…)"
                 else "Not paired: run `python jfremote.py pair` on the PC and scan the QR code",
@@ -108,7 +256,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
             )
             Button(
                 enabled = !pairing,
-                onClick = { scanQr(context, ::pairWith) { pairMessage = it } },
+                onClick = { needsBluetooth { scanQr(context, ::pairWith) { pairMessage = it } } },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Scan the pairing QR") }
             OutlinedTextField(
@@ -120,7 +268,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
             )
             OutlinedButton(
                 enabled = !pairing && pasted.isNotBlank(),
-                onClick = { pairWith(pasted) },
+                onClick = { needsBluetooth { pairWith(pasted) } },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Pair with the link") }
             if (saved.configured) {
@@ -153,6 +301,35 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                     Text(label)
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Scale the PC's monitors while connected", Modifier.weight(1f))
+                Switch(checked = scaleOn, onCheckedChange = { scaleOn = it })
+            }
+            if (scaleOn) {
+                Text("Monitor scale: ${outputScale}× (${(outputScale * 100).roundToInt()} %)")
+                Slider(
+                    value = outputScale,
+                    onValueChange = { outputScale = (it * 4).roundToInt() / 4f },
+                    valueRange = 0.5f..3f,
+                    steps = 9,
+                )
+            }
+            Text(
+                "Everything on the PC is drawn at this scale while the app is open and connected. " +
+                    "The PC puts the monitors back when you close the app or the connection is lost. " +
+                    "Needs a jff with the output-scale command.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Hide the PC's panels while connected", Modifier.weight(1f))
+                Switch(checked = hideLayers, onCheckedChange = { hideLayers = it })
+            }
+            Text(
+                "Bars, docks and launchers on the PC are hidden and the windows use their room while " +
+                    "the app is open and connected. The PC brings them back when you close the app or " +
+                    "the connection is lost. Needs a jff with the layer-all command.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             OutlinedTextField(
                 value = uploadFolder,
                 onValueChange = { uploadFolder = it },
@@ -165,20 +342,27 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Button(
-                enabled = host.isNotBlank() && portNumber != null,
+                enabled = if (bluetooth) btAddress.isNotBlank() else host.isNotBlank() && portNumber != null,
                 onClick = {
-                    app.applySettings(
-                        app.settings.value.copy(
-                            host = host,
-                            port = portNumber ?: 5000,
-                            invertScroll = invert,
-                            volumeKeys = volume,
-                            airSensitivity = air.toInt(),
-                            dragModifier = dragModifier,
-                            uploadFolder = uploadFolder.trim(),
-                        ),
-                    )
-                    onDone()
+                    needsBluetooth {
+                        app.applySettings(
+                            app.settings.value.copy(
+                                host = host,
+                                port = portNumber ?: 5000,
+                                bluetooth = bluetooth,
+                                btAddress = btAddress,
+                                btName = btName,
+                                invertScroll = invert,
+                                volumeKeys = volume,
+                                airSensitivity = air.toInt(),
+                                dragModifier = dragModifier,
+                                uploadFolder = uploadFolder.trim(),
+                                outputScale = if (scaleOn) outputScale.toDouble() else 0.0,
+                                hideLayers = hideLayers,
+                            ),
+                        )
+                        onDone()
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Save and connect") }

@@ -65,7 +65,8 @@ class ShareActivity : ComponentActivity() {
     // the same connection the remote screen uses; it is dropped again when this card closes
     override fun onStart() {
         super.onStart()
-        app.client.start(app.settings.value)
+        // no monitor scaling for a share: the card is open for a moment
+        app.client.start(app.settings.value, applyScale = false)
     }
 
     override fun onDestroy() {

@@ -8,6 +8,9 @@ val DRAG_MODIFIERS = listOf("super" to "Super", "alt" to "Alt", "ctrl" to "Ctrl"
 
 fun dragModifierLabel(id: String) = DRAG_MODIFIERS.firstOrNull { it.first == id }?.second ?: id
 
+/** What the server accepts for the monitors' scale (jfremote's `set_output_scale`). */
+val OUTPUT_SCALE_RANGE = 0.5..4.0
+
 /** What the user typed on the settings screen. */
 data class Settings(
     val host: String = "",
@@ -25,10 +28,30 @@ data class Settings(
     val dragModifier: String = "super",
     /** Folder on the PC for files sent from the phone (Share menu, Commands). Empty: the server's own choice. */
     val uploadFolder: String = "",
+    /**
+     * Scale the PC's monitors are drawn at while this app is connected (the server puts them back
+     * when the connection ends), 0 to leave them alone.
+     */
+    val outputScale: Double = 0.0,
+    /** Hide the PC's panels while this app is connected (the server brings them back when the connection ends). */
+    val hideLayers: Boolean = false,
+    /** Reach the PC over Bluetooth (see [BluetoothBridge]) instead of [host] and [port]. */
+    val bluetooth: Boolean = false,
+    /** The PC's Bluetooth address, and the name Android knows it by, when [bluetooth]. */
+    val btAddress: String = "",
+    val btName: String = "",
 ) {
-    val configured: Boolean get() = host.isNotBlank() && token.isNotBlank() && pin.isNotBlank()
-    val baseUrl: String get() = "https://$host:$port"
-    fun wsUrl(path: String): String = "wss://$host:$port$path"
+    val configured: Boolean
+        get() = (if (bluetooth) btAddress.isNotBlank() else host.isNotBlank()) && token.isNotBlank() && pin.isNotBlank()
+
+    /** Where the app's requests go: the PC, or over Bluetooth this phone's own bridge to it. */
+    val serverHost: String get() = if (bluetooth) "127.0.0.1" else host
+    val serverPort: Int get() = if (bluetooth) BluetoothBridge.localPort else port
+    val baseUrl: String get() = "https://$serverHost:$serverPort"
+    fun wsUrl(path: String): String = "wss://$serverHost:$serverPort$path"
+
+    /** What the PC is called on screen. */
+    val pcLabel: String get() = if (bluetooth) "${btName.ifBlank { btAddress }} (Bluetooth)" else host
 }
 
 class Prefs(context: Context) {
@@ -45,6 +68,11 @@ class Prefs(context: Context) {
         airEnabled = sp.getBoolean("air_enabled", false),
         dragModifier = (sp.getString("drag_modifier", null) ?: "super").takeIf { id -> DRAG_MODIFIERS.any { it.first == id } } ?: "super",
         uploadFolder = sp.getString("upload_folder", "") ?: "",
+        outputScale = sp.getFloat("output_scale", 0f).toDouble().takeIf { it in OUTPUT_SCALE_RANGE } ?: 0.0,
+        hideLayers = sp.getBoolean("hide_layers", false),
+        bluetooth = sp.getBoolean("bluetooth", false),
+        btAddress = sp.getString("bt_address", "") ?: "",
+        btName = sp.getString("bt_name", "") ?: "",
     )
 
     fun save(s: Settings) = sp.edit {
@@ -58,5 +86,10 @@ class Prefs(context: Context) {
         putBoolean("air_enabled", s.airEnabled)
         putString("drag_modifier", s.dragModifier)
         putString("upload_folder", s.uploadFolder)
+        putFloat("output_scale", s.outputScale.toFloat())
+        putBoolean("hide_layers", s.hideLayers)
+        putBoolean("bluetooth", s.bluetooth)
+        putString("bt_address", s.btAddress)
+        putString("bt_name", s.btName)
     }
 }

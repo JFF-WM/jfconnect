@@ -297,7 +297,7 @@ private fun typeText(client: RemoteClient, text: String) {
 @Composable
 private fun StatusRow(link: Link, settings: Settings, onRetry: () -> Unit, onSettings: () -> Unit) {
     val (color, text) = when (link) {
-        Link.Connected -> Gruv.Green to "Connected to ${settings.host}"
+        Link.Connected -> Gruv.Green to "Connected to ${settings.pcLabel}"
         Link.Connecting -> Gruv.Yellow to "Connecting…"
         Link.Disconnected -> Gruv.Gray to if (settings.configured) "Disconnected" else "Not set up"
         is Link.Failed -> Gruv.Red to link.reason
