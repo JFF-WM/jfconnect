@@ -22,7 +22,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +32,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -42,13 +40,15 @@ private const val CLICK_MS = 200L
 // air mouse: finger travel (dp) for one scroll step, which turns the wheel scroll_speed notches
 private const val SCROLL_STEP_DP = 14f
 
-private class LastTarget {
-    var value: Pair<Double, Double>? = null
+/** Finger travel (already scaled to pointer pixels) not sent to the server yet. */
+private class PadMotion {
+    var x = 0.0
+    var y = 0.0
 }
 
 /**
  * The touch area, same gestures as the web UI:
- *  - one finger moves the pointer (server position at touch start + finger travel in dp * touchpad_speed)
+ *  - one finger moves the pointer (the finger's travel in dp * touchpad_speed, sent as `move_cursor_rel`)
  *  - a short tap is a left click
  *  - two fingers scroll (scroll_speed wheel notches per move, jff's `scroll`)
  *  - a three finger tap is a right click
@@ -73,14 +73,22 @@ fun Touchpad(
     val air by rememberUpdatedState(airOn)
     val drag by rememberUpdatedState(dragging)
     val touchChanged by rememberUpdatedState(onTouch)
-    val scope = rememberCoroutineScope()
-    val moves = remember { Channel<Pair<Double, Double>>(Channel.CONFLATED) }
-    val last = remember { LastTarget() }
+    val moves = remember { Channel<Unit>(Channel.CONFLATED) }
+    val motion = remember { PadMotion() }
 
-    // at most ~100 move_cursor per second, always the newest target
+    // at most ~100 move_cursor_rel per second: whatever the finger travelled since the last one,
+    // in whole pixels (the fraction stays for the next one), so no motion is lost
     LaunchedEffect(moves) {
-        for (target in moves) {
-            client.send("move_cursor", target.first, target.second)
+        for (tick in moves) {
+            val dx: Int
+            val dy: Int
+            synchronized(motion) {
+                dx = motion.x.toInt()
+                dy = motion.y.toInt()
+                motion.x -= dx
+                motion.y -= dy
+            }
+            if (dx != 0 || dy != 0) client.send("move_cursor_rel", dx, dy)
             delay(10)
         }
     }
@@ -115,32 +123,22 @@ fun Touchpad(
                 val slop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val first = awaitFirstDown(requireUnconsumed = false)
-                    val origin = first.position
                     val startTime = first.uptimeMillis
                     var endTime = startTime
                     var fingers = 1
                     var travelled = 0f
-                    var latest = origin
-                    var base: Pair<Double, Double>? = null
                     var scrollCarry = 0f
 
-                    fun move() {
-                        val b = base ?: return
-                        val target = Pair(
-                            b.first + (latest.x - origin.x) / density * speed,
-                            b.second + (latest.y - origin.y) / density * speed,
-                        )
-                        last.value = target
-                        moves.trySend(target)
+                    fun move(step: Offset) {
+                        synchronized(motion) {
+                            motion.x += step.x / density * speed
+                            motion.y += step.y / density * speed
+                        }
+                        moves.trySend(Unit)
                     }
 
-                    // the pointer only starts following once the server said where it is
+                    // the pointer follows at once: a relative move needs no position from the server
                     touchChanged(true)
-                    val baseJob = scope.launch {
-                        if (air) return@launch // the gyroscope moves the pointer, the finger only clicks and scrolls
-                        base = client.cursorPosition() ?: last.value
-                        if (latest != origin) move()
-                    }
 
                     do {
                         val event = awaitPointerEvent()
@@ -160,7 +158,6 @@ fun Touchpad(
                             pressed.size == 1 && fingers == 1 -> {
                                 val p = pressed[0]
                                 travelled += (p.position - p.previousPosition).getDistance()
-                                latest = p.position
                                 if (air) {
                                     scrollCarry += (p.position.y - p.previousPosition.y) / density
                                     val steps = (abs(scrollCarry) / SCROLL_STEP_DP).toInt()
@@ -171,14 +168,13 @@ fun Touchpad(
                                         scrollCarry -= sign(scrollCarry) * steps * SCROLL_STEP_DP
                                     }
                                 } else {
-                                    move()
+                                    move(p.position - p.previousPosition)
                                 }
                             }
                         }
                         event.changes.forEach { it.consume() }
                     } while (event.changes.any { it.pressed })
 
-                    baseJob.cancel()
                     touchChanged(false)
                     if (drag) {
                         // the left button is held for the drag: a click would drop the window
