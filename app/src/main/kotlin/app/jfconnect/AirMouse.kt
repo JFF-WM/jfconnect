@@ -8,22 +8,16 @@ import android.hardware.SensorManager
 import android.util.Log
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
  * Turns the phone into an air mouse: the gyroscope rates become pointer moves, sent as
- * `move_cursor` over the same websocket as everything else (no extra open port).
- * `move_cursor` takes an absolute position, so the pointer position is read from the server
- * when the air mouse starts, whenever a finger is lifted from the touch area and every
- * [CORRECT_MS] after it moved (the server stops the pointer at the screen edge, so without that
- * the tracked position would run off past the edge and the pointer could not come back), and
- * the gyroscope movement is added to it from there.
+ * `move_cursor_rel` over the same websocket as everything else (no extra open port).
+ * `move_cursor_rel` moves the pointer from where it is, so the phone does not have to know the
+ * pointer position: the server stops the pointer at the screen edge and the next turn of the
+ * phone moves it from there. The phone never asks for the pointer position.
  *
  * Point the top edge of the phone at the screen. Turning it left/right moves the pointer
  * sideways, tipping it up/down moves it vertically. The left/right turn is measured around the
@@ -75,7 +69,7 @@ class AirMouse(
     private var pendingX = 0f
     private var pendingY = 0f
 
-    // LOG_RATE: gyroscope events and move_cursor messages per second, in logcat under the tag "AirMouse"
+    // LOG_RATE: gyroscope events and move_cursor_rel messages per second, in logcat under the tag "AirMouse"
     private var statSinceNs = 0L
     private var statGyro = 0
     private var statSent = 0
@@ -91,19 +85,6 @@ class AirMouse(
     private var biasY = 0f
     private var biasZ = 0f
     private var stillSeconds = 0f
-
-    // where the pointer is on the server; null until the server has said (nothing is sent before)
-    private val lock = Any()
-    private var posX = 0.0
-    private var posY = 0.0
-    private var synced = false
-    private var syncJob: Job? = null
-    private var correctJob: Job? = null
-    // everything sent so far, so a position answer can be brought up to date with the moves still on their way
-    private var sentX = 0.0
-    private var sentY = 0.0
-    // true when the pointer moved since the last correction: a phone lying still costs no traffic
-    private var dirty = false
 
     /** False when the phone has no gyroscope. */
     fun start(): Boolean {
@@ -124,50 +105,12 @@ class AirMouse(
     fun stop() {
         running = false
         sensors.unregisterListener(this)
-        syncJob?.cancel()
-        correctJob?.cancel()
-        synchronized(lock) { synced = false }
     }
 
-    /** Reads the pointer position from the server; the pointer does not move until it has answered. */
+    /** Forgets the sub-pixel rest of the last turn, so the pointer starts from standing still. */
     private fun sync() {
-        synchronized(lock) { synced = false }
-        syncJob?.cancel()
-        syncJob = scope.launch {
-            val p = client.cursorPosition()
-            synchronized(lock) {
-                if (p != null && running) {
-                    posX = p.first
-                    posY = p.second
-                    pendingX = 0f
-                    pendingY = 0f
-                    synced = true
-                }
-            }
-        }
-        correctJob?.cancel()
-        correctJob = scope.launch {
-            while (isActive) {
-                delay(CORRECT_MS)
-                if (paused) continue
-                val moved = synchronized(lock) { dirty.also { dirty = false } }
-                if (moved) correct()
-            }
-        }
-    }
-
-    /**
-     * Pulls the tracked position back to where the server really has the pointer. The answer
-     * does not include the moves sent after the question, so those are added back.
-     */
-    private suspend fun correct() {
-        val (x0, y0) = synchronized(lock) { if (!synced) return; sentX to sentY }
-        val p = client.cursorPosition(quiet = true) ?: return
-        synchronized(lock) {
-            if (!synced || !running) return
-            posX = p.first + (sentX - x0)
-            posY = p.second + (sentY - y0)
-        }
+        pendingX = 0f
+        pendingY = 0f
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -207,7 +150,7 @@ class AirMouse(
         if (LOG_RATE) {
             statGyro++
             if (now - statSinceNs >= 1_000_000_000L) {
-                Log.d("AirMouse", "gyro events/s=$statGyro  move_cursor sent/s=$statSent")
+                Log.d("AirMouse", "gyro events/s=$statGyro  move_cursor_rel sent/s=$statSent")
                 statSinceNs = now
                 statGyro = 0
                 statSent = 0
@@ -259,22 +202,9 @@ class AirMouse(
         pendingX -= dx
         pendingY -= dy
         lastSentNs = now
-        val x: Double
-        val y: Double
-        synchronized(lock) {
-            if (!synced) return
-            // no lower bound: the shared space of the monitors can have negative coordinates, and the
-            // server clamps to the screen anyway (the periodic correction undoes any excess)
-            sentX += dx
-            sentY += dy
-            dirty = true
-            posX += dx
-            posY += dy
-            x = posX
-            y = posY
-        }
         if (LOG_RATE) statSent++
-        client.send("move_cursor", x, y)
+        // the server adds the move to where the pointer is and stops it at the screen edge
+        client.send("move_cursor_rel", dx, dy)
     }
 
     // below this (rad/s) the phone counts as still, so the pointer does not creep; above it the
@@ -290,8 +220,6 @@ class AirMouse(
     private companion object {
         // true: log the message rate once a second (Logcat, filter "AirMouse")
         const val LOG_RATE = false
-
-        const val CORRECT_MS = 250L
 
         // tremor filter: the cutoff goes from MIN to MAX as the turn rate (rad/s) goes from 0 to FAST_RATE
         const val MIN_CUTOFF_HZ = 2f
