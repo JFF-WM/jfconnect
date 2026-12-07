@@ -3,7 +3,7 @@
 Native Kotlin + Jetpack Compose client for the jfremote server, a remote control for the jff compositor.
 No WebView, no HTML. It talks to the server's `/ws` websocket and to a few JSON routes.
 
-<img width="1080" height="2400" alt="Screenshot_2026-12-07-14-27-27-361_app jfconnect" src="https://github.com/user-attachments/assets/7a0f1004-6a28-4152-88bc-10da4753036d" />
+<img width="350" height="800" alt="Screenshot_2026-12-07-14-27-27-361_app jfconnect" src="https://github.com/user-attachments/assets/7a0f1004-6a28-4152-88bc-10da4753036d" />
 
 
 ## Setup
