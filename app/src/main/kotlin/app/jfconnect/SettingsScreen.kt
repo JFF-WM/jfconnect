@@ -131,6 +131,8 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
     var scaleOn by remember { mutableStateOf(saved.outputScale > 0) }
     var outputScale by remember { mutableStateOf(if (saved.outputScale > 0) saved.outputScale.toFloat() else 1.5f) }
     var hideLayers by remember { mutableStateOf(saved.hideLayers) }
+    var cursorSizeOn by remember { mutableStateOf(saved.cursorSize > 0) }
+    var cursorSize by remember { mutableStateOf(if (saved.cursorSize > 0) saved.cursorSize.toFloat() else 64f) }
 
     val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -321,6 +323,24 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Cursor size while the pointer moves", Modifier.weight(1f))
+                Switch(checked = cursorSizeOn, onCheckedChange = { cursorSizeOn = it })
+            }
+            if (cursorSizeOn) {
+                Text("Cursor size: ${cursorSize.roundToInt()} px")
+                Slider(
+                    value = cursorSize,
+                    onValueChange = { cursorSize = (it / 8).roundToInt() * 8f },
+                    valueRange = CURSOR_SIZE_RANGE.first.toFloat()..CURSOR_SIZE_RANGE.last.toFloat(),
+                    steps = (CURSOR_SIZE_RANGE.last - CURSOR_SIZE_RANGE.first) / 8 - 1,
+                )
+            }
+            Text(
+                "The PC's cursor grows to this size while you move the pointer and goes back to normal when it rests. " +
+                    "Off: the size set on the PC (temporary_cursor_size).",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Hide the PC's panels while connected", Modifier.weight(1f))
                 Switch(checked = hideLayers, onCheckedChange = { hideLayers = it })
             }
@@ -359,6 +379,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                                 uploadFolder = uploadFolder.trim(),
                                 outputScale = if (scaleOn) outputScale.toDouble() else 0.0,
                                 hideLayers = hideLayers,
+                                cursorSize = if (cursorSizeOn) cursorSize.roundToInt() else 0,
                             ),
                         )
                         onDone()

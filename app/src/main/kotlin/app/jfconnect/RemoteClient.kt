@@ -293,6 +293,12 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                     JSONObject().put("command", "set_output_scale").put("args", JSONArray().put(scale)).toString(),
                 )
             }
+            // the size the cursor gets while the pointer moves (the server keeps it, the PC's own setting otherwise)
+            if (settings.cursorSize in CURSOR_SIZE_RANGE) {
+                webSocket.send(
+                    JSONObject().put("command", "set_cursor_size").put("args", JSONArray().put(settings.cursorSize)).toString(),
+                )
+            }
             // same for the panels: hidden until this socket closes, then the server brings them back
             if (applyScale && settings.hideLayers) {
                 webSocket.send("""{"command":"set_hide_layers"}""")
