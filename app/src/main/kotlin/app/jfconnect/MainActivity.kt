@@ -1,11 +1,14 @@
 package app.jfconnect
 
+import android.Manifest
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +45,13 @@ private val Colors = darkColorScheme(
 class MainActivity : ComponentActivity() {
     private val app get() = application as JfconnectApp
 
+    // Bluetooth needs the "Nearby devices" permission: asked once when the app opens with it as the connection
+    private var askedBluetooth = false
+    private val askBluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // it failed for want of the permission: try again now that the user decided
+        if (granted) app.client.start(app.settings.value)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -56,7 +66,14 @@ class MainActivity : ComponentActivity() {
     // a phone in your hand is a fine remote: connect while visible, drop the socket in the background
     override fun onStart() {
         super.onStart()
-        app.client.start(app.settings.value)
+        val s = app.settings.value
+        if (s.bluetooth && s.configured && !askedBluetooth && !BluetoothBridge.hasPermission(this) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        ) {
+            askedBluetooth = true
+            askBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        app.client.start(s)
     }
 
     override fun onStop() {

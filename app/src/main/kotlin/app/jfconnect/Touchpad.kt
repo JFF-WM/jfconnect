@@ -44,6 +44,7 @@ private const val SCROLL_STEP_DP = 14f
 private class PadMotion {
     var x = 0.0
     var y = 0.0
+    var eventMs = 0L // uptime of the oldest finger event not sent yet (lag diagnosis)
 }
 
 /**
@@ -88,7 +89,10 @@ fun Touchpad(
                 motion.x -= dx
                 motion.y -= dy
             }
-            if (dx != 0 || dy != 0) client.send("move_cursor_rel", dx, dy)
+            if (dx != 0 || dy != 0) {
+                client.noteInput(synchronized(motion) { motion.eventMs.also { motion.eventMs = 0L } })
+                client.send("move_cursor_rel", dx, dy)
+            }
             delay(10)
         }
     }
@@ -129,8 +133,9 @@ fun Touchpad(
                     var travelled = 0f
                     var scrollCarry = 0f
 
-                    fun move(step: Offset) {
+                    fun move(step: Offset, eventMs: Long) {
                         synchronized(motion) {
+                            if (motion.eventMs == 0L) motion.eventMs = eventMs
                             motion.x += step.x / density * speed
                             motion.y += step.y / density * speed
                         }
@@ -168,7 +173,7 @@ fun Touchpad(
                                         scrollCarry -= sign(scrollCarry) * steps * SCROLL_STEP_DP
                                     }
                                 } else {
-                                    move(p.position - p.previousPosition)
+                                    move(p.position - p.previousPosition, p.uptimeMillis)
                                 }
                             }
                         }

@@ -206,7 +206,10 @@ class WindowStream(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val code = response?.code
             val tls = t is javax.net.ssl.SSLException
+            // over Bluetooth a failed link to the PC arrives here as a broken TLS handshake: say why instead
+            val linkError = if (settings().bluetooth) BluetoothBridge.lastError else null
             val reason = when {
+                linkError != null -> linkError
                 code == 401 -> "Unauthorized: pair this phone again"
                 code == 403 -> "This phone can only view windows"
                 code == 429 -> "Too many failed attempts: try again later"
@@ -214,7 +217,7 @@ class WindowStream(
                 response != null -> "Server answered ${response.code}"
                 else -> t.message ?: "Connection failed"
             }
-            lost(gen, reason, retryable = code != 401 && code != 403 && code != 429 && !tls)
+            lost(gen, reason, retryable = linkError != null || (code != 401 && code != 403 && code != 429 && !tls))
         }
     }
 }

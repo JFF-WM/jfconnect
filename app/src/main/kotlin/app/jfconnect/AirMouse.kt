@@ -204,6 +204,8 @@ class AirMouse(
         lastSentNs = now
         if (LOG_RATE) statSent++
         // the server adds the move to where the pointer is and stops it at the screen edge
+        // sensor timestamps are elapsedRealtime in ns: convert to uptime ms for the lag log
+        client.noteInput(SystemClock.uptimeMillis() - (SystemClock.elapsedRealtimeNanos() - now) / 1_000_000)
         client.send("move_cursor_rel", dx, dy)
     }
 

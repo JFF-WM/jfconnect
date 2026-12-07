@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -24,6 +25,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var api: Api
         private set
     lateinit var client: RemoteClient
+        private set
+
+    /** Carries the connection over Bluetooth when the settings say so. */
+    lateinit var bridge: BluetoothBridge
         private set
 
     /** The window list with live thumbnails; only open while the windows screen is showing. */
@@ -46,6 +51,8 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         super.onCreate()
         prefs = Prefs(this)
         settings = MutableStateFlow(prefs.load())
+        bridge = BluetoothBridge(this)
+        useBridge(settings.value)
 
         // the token only goes to the jfremote server, never to the image hosts the menu cards use
         plain = OkHttpClient.Builder().build()
@@ -54,7 +61,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
             .addInterceptor(Interceptor { chain ->
                 val s = settings.value
                 val request = chain.request()
-                val ours = request.url.host == s.host && request.url.port == s.port
+                val ours = request.url.host == s.serverHost && request.url.port == s.serverPort
                 if (ours && s.token.isNotBlank() && request.header("Authorization") == null) {
                     chain.proceed(request.newBuilder().header("Authorization", "Bearer ${s.token}").build())
                 } else {
@@ -65,9 +72,13 @@ class JfconnectApp : Application(), ImageLoaderFactory {
 
         // /api/steam asks the Steam store once per game, so it can take a while
         api = Api(http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()) { settings.value }
-        val sockets = http.newBuilder().pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+        val sockets = http.newBuilder().socketFactory(NoDelayFactory()).pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
         client = RemoteClient(scope, sockets)
         windows = WindowStream(scope, sockets) { settings.value }
+
+        // Wi-Fi power save off while the PC is connected (pointer lag experiment, see LowLatency.kt)
+        val wifi = WifiLatencyLock(this)
+        scope.launch { client.link.collect { wifi.set(it is Link.Connected) } }
     }
 
     /** The plain client the pairing request starts from; it pins the QR's fingerprint itself. */
@@ -83,12 +94,15 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     fun applySettings(s: Settings) {
         prefs.save(s)
         settings.value = s
+        useBridge(s)
         client.start(s)
     }
 
+    private fun useBridge(s: Settings) = bridge.use(if (s.bluetooth) s.btAddress else null)
+
     // the PC's own icons go through the pinned client, menu and Steam pictures through the normal one
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .callFactory(SplitCalls(http, plain) { url -> settings.value.let { url.host == it.host && url.port == it.port } })
+        .callFactory(SplitCalls(http, plain) { url -> settings.value.let { url.host == it.serverHost && url.port == it.serverPort } })
         .components { add(SvgDecoder.Factory()) }
         .crossfade(true)
         .build()

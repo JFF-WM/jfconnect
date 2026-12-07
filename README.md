@@ -64,6 +64,32 @@ it moves the pointer sideways, tipping it moves it up and down. While it is on, 
 (up = left, down = right) and a finger on the touch area freezes the pointer, so tapping does not shake
 the cursor. The switch is remembered until you turn it off. While it is on, one finger dragging up or down on the touch area scrolls (a tap still clicks). Sensitivity is in Settings. It uses the same `move_cursor` / `get_cursor_position` commands as the touch area.
 
+## Bluetooth connection
+
+Settings → "Connection to the PC" → Bluetooth reaches the PC over a Bluetooth link instead of its IP address (no shared Wi-Fi needed). The app keeps speaking https/wss to a small bridge on the phone itself (`127.0.0.1`), which pipes each connection over its own Bluetooth serial link (RFCOMM) to jfremote. TLS runs end to end through it and the app still trusts only the pinned certificate, so the pairing code, the token and everything else work as on the network.
+
+1. Pair the PC with the phone in Android's Bluetooth settings (and accept it on the PC).
+2. Put `bluetooth = true` in jfremote's ini and restart it, then run `python jfremote.py pair`: the QR carries the PC's Bluetooth address.
+3. In Settings choose Bluetooth, allow the Bluetooth permission (Android 12 and later asks for "Nearby devices"), pick the PC and scan the QR.
+
+Slower than Wi-Fi (about 1-2 Mbit/s): the touchpad, keys and commands are fine, window thumbnails and file sends take longer. Every connection of the app is its own Bluetooth link. A failed link is reported with its reason (Bluetooth off, PC not paired, jfremote not running with Bluetooth on) instead of a TLS error.
+
+## Monitor scale
+
+Settings → "Scale the PC's monitors while connected" draws every monitor of the PC at the scale you
+pick (0.5 to 4, in steps of 0.25), which is handy to read the PC from the couch. The app asks for it
+every time it connects (`set_output_scale`), and the server puts the monitors back at their normal
+scale when the app is closed, goes to the background or loses the connection. Share-sheet visits do
+not change the scale. The server needs a jff with the `output-scale` command, see jfremote's README.
+
+## Hide the PC's panels
+
+Settings → "Hide the PC's panels while connected" hides every bar, dock and launcher of the PC (jff's
+`layer-all hide`) so the windows use the room they held. The app asks for it every time it connects
+(`set_hide_layers`), and the server brings the panels back (`layer-all unhide`) when the app is closed,
+goes to the background or loses the connection. Share-sheet visits do not hide anything. The server
+needs a jff with the `layer-all` command, see jfremote's README.
+
 ## Monitors
 
 Menu → Monitors lists every monitor jff knows and lets you switch each one on or off (jff's

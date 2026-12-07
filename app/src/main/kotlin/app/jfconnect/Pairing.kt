@@ -22,8 +22,11 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.X509TrustManager
 
-/** What the pairing QR (`jfremote://pair?v=1&host=..&port=..&fp=..&code=..`) says. */
-data class Invite(val host: String, val port: Int, val fingerprint: String, val code: String)
+/**
+ * What the pairing QR (`jfremote://pair?v=1&host=..&port=..&fp=..&code=..`) says. [btAddress] is the
+ * PC's Bluetooth address (`&bt=..`) when jfremote has Bluetooth on, else empty.
+ */
+data class Invite(val host: String, val port: Int, val fingerprint: String, val code: String, val btAddress: String = "")
 
 /** The token the PC gave this phone, and what it may do ("view" or "control"). */
 data class PairResult(val token: String, val permissions: String, val name: String)
@@ -40,7 +43,8 @@ fun parseInvite(text: String): Invite? {
     val fp = uri.getQueryParameter("fp")?.trim()?.lowercase().orEmpty()
     val code = uri.getQueryParameter("code")?.trim().orEmpty()
     if (host.isBlank() || code.isBlank() || !Regex("[0-9a-f]{64}").matches(fp)) return null
-    return Invite(host, port, fp, code)
+    val bt = uri.getQueryParameter("bt")?.trim()?.uppercase().orEmpty().takeIf { Regex("([0-9A-F]{2}:){5}[0-9A-F]{2}").matches(it) } ?: ""
+    return Invite(host, port, fp, code, bt)
 }
 
 /** Trusts one certificate only: the one whose SHA-256 is [pin]. No pin, no trust. */
@@ -81,18 +85,25 @@ class SplitCalls(
 }
 
 /** Trades the QR's one-time code for this phone's own token, over TLS pinned to the QR's fingerprint. */
-suspend fun pairWithServer(base: OkHttpClient, invite: Invite, deviceName: String): PairResult =
+suspend fun pairWithServer(base: OkHttpClient, invite: Invite, deviceName: String, viaBluetooth: Boolean = false): PairResult =
     withContext(Dispatchers.IO) {
         val client = pinnedClient(base) { invite.fingerprint }
+        // over Bluetooth the request goes to the bridge (the caller pointed it at the PC), which carries it there
+        val where = if (viaBluetooth) "127.0.0.1:${BluetoothBridge.localPort}" else "${invite.host}:${invite.port}"
         val body = JSONObject().put("code", invite.code).put("name", deviceName).toString()
             .toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url("https://${invite.host}:${invite.port}/pair").post(body).build()
+        val request = Request.Builder().url("https://$where/pair").post(body).build()
         val response = try {
             client.newCall(request).execute()
-        } catch (e: SSLException) {
-            throw IllegalStateException("The certificate does not match the QR code: not pairing")
         } catch (e: java.io.IOException) {
-            throw IllegalStateException("Could not reach the PC at ${invite.host}:${invite.port}")
+            // a failed Bluetooth link shows up as a broken handshake: the bridge knows the reason
+            val linkError = if (viaBluetooth) BluetoothBridge.lastError else null
+            when {
+                linkError != null -> throw IllegalStateException(linkError)
+                e is SSLException -> throw IllegalStateException("The certificate does not match the QR code: not pairing")
+                viaBluetooth -> throw IllegalStateException("Could not reach the PC over Bluetooth")
+                else -> throw IllegalStateException("Could not reach the PC at $where")
+            }
         }
         response.use {
             val text = it.body?.string().orEmpty()

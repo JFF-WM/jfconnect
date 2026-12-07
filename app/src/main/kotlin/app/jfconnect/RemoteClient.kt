@@ -1,5 +1,6 @@
 package app.jfconnect
 
+import android.os.SystemClock
 import android.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -61,11 +62,17 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     private var settings = Settings()
+    // false for a short visit (the share card), which must not make the monitors jump
+    private var applyScale = true
     private var socket: WebSocket? = null
     private var generation = 0
     private var wanted = false
     private var backoff = 1000L
     private var retry: Job? = null
+
+    // lag diagnosis (logcat, tag "JfLag"): see LagProbe
+    private val lag = LagProbe()
+    private var pinger: Job? = null
 
     // replies carry no id, but the server answers in order, so the oldest waiter gets the next array
     private val cursorWaiters = ConcurrentLinkedQueue<CompletableDeferred<Pair<Double, Double>?>>()
@@ -73,8 +80,9 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     private val uploadWaiters = ConcurrentLinkedQueue<CompletableDeferred<UploadResult>>()
 
     @Synchronized
-    fun start(s: Settings) {
+    fun start(s: Settings, applyScale: Boolean = true) {
         settings = s
+        this.applyScale = applyScale
         wanted = true
         backoff = 1000
         retry?.cancel()
@@ -86,6 +94,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
         wanted = false
         retry?.cancel()
         generation++
+        pinger?.cancel()
         socket?.close(1000, null)
         socket = null
         failWaiters()
@@ -106,8 +115,24 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
             if (args.any { it is Double && (it.isNaN() || it.isInfinite()) }) return false
             msg.put("args", JSONArray(args.toList()))
         }
-        return socket?.send(msg.toString()) ?: false
+        val ws = socket ?: return false
+        val ok = ws.send(msg.toString())
+        if (command == "move_cursor_rel") {
+            lag.sent(ws.queueSize(), inputAgeMs(inputEventMs))
+            inputEventMs = 0L
+        }
+        return ok
     }
+
+    @Volatile
+    private var inputEventMs = 0L
+
+    /** The finger or gyroscope event behind the next move, in SystemClock.uptimeMillis: how stale it is when sent. */
+    fun noteInput(eventUptimeMs: Long) {
+        inputEventMs = eventUptimeMs
+    }
+
+    private fun inputAgeMs(eventMs: Long) = if (eventMs == 0L) 0L else (SystemClock.uptimeMillis() - eventMs).coerceAtLeast(0)
 
     /** For upload_file, whose args is an object and not a list. */
     fun sendObject(command: String, args: JSONObject): Boolean {
@@ -222,6 +247,10 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                         scrollSteps = if (steps <= 0) old.scrollSteps else steps,
                     )
                 }
+                value.has("pong") -> {
+                    val sentNs = value.optLong("pong", 0L)
+                    if (sentNs != 0L) lag.pong((System.nanoTime() - sentNs) / 1_000_000)
+                }
                 value.has("clipboard") -> clipboardWaiters.poll()?.complete(value.optString("clipboard"))
                 value.has("error") -> {
                     val error = value.optString("error")
@@ -247,7 +276,27 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                 backoff = 1000
                 _link.value = Link.Connected
             }
+            // a ping a second: it queues behind the moves, so its round trip is the pointer's delay
+            pinger?.cancel()
+            pinger = scope.launch {
+                while (true) {
+                    delay(1000)
+                    if (gen != generation) break
+                    webSocket.send(JSONObject().put("command", "ping").put("args", JSONArray().put(System.nanoTime())).toString())
+                }
+            }
             webSocket.send("""{"command":"get_config_value"}""")
+            // the server holds the scale until this socket closes, then puts the monitors back
+            val scale = settings.outputScale
+            if (applyScale && scale in OUTPUT_SCALE_RANGE) {
+                webSocket.send(
+                    JSONObject().put("command", "set_output_scale").put("args", JSONArray().put(scale)).toString(),
+                )
+            }
+            // same for the panels: hidden until this socket closes, then the server brings them back
+            if (applyScale && settings.hideLayers) {
+                webSocket.send("""{"command":"set_hide_layers"}""")
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -261,7 +310,10 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val code = response?.code
             val tls = t is javax.net.ssl.SSLException
+            // over Bluetooth a failed link to the PC arrives here as a broken TLS handshake: say why instead
+            val linkError = if (settings.bluetooth) BluetoothBridge.lastError else null
             val reason = when {
+                linkError != null -> linkError
                 code == 401 -> "Unauthorized: pair this phone again"
                 code == 403 -> "This phone can only view windows"
                 code == 429 -> "Too many failed attempts: try again later"
@@ -269,7 +321,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                 response != null -> "Server answered ${response.code}"
                 else -> t.message ?: "Connection failed"
             }
-            lost(gen, reason, retryable = code != 401 && code != 403 && code != 429 && !tls)
+            lost(gen, reason, retryable = linkError != null || (code != 401 && code != 403 && code != 429 && !tls))
         }
     }
 }
