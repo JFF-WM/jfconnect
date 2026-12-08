@@ -67,14 +67,16 @@ class WindowStream(
     private var params: Triple<Int, Int, Int>? = null
     private var visible: List<Int>? = null
     private var retry: Job? = null
+    private var owner: Any? = null
 
     /**
      * Starts the stream: pictures that fit [boxW] x [boxH] pixels, at most [fps] a second for each
      * window on screen. Does nothing when it already runs with the same numbers.
      */
     @Synchronized
-    fun open(boxW: Int, boxH: Int, fps: Int) {
+    fun open(boxW: Int, boxH: Int, fps: Int, owner: Any? = null) {
         val wantedParams = Triple(boxW, boxH, fps)
+        this.owner = owner
         if (wanted && params == wantedParams && socket != null) return
         wanted = true
         params = wantedParams
@@ -83,7 +85,9 @@ class WindowStream(
     }
 
     @Synchronized
-    fun close() {
+    fun close(owner: Any? = null) {
+        if (owner != null && this.owner != owner) return
+        this.owner = null
         wanted = false
         retry?.cancel()
         generation++
@@ -98,7 +102,8 @@ class WindowStream(
 
     /** Tells the server which windows are on screen: the others are not drawn. */
     @Synchronized
-    fun setVisible(ids: List<Int>) {
+    fun setVisible(ids: List<Int>, owner: Any? = null) {
+        if (owner != null && this.owner != owner) return
         visible = ids
         sendVisible()
     }

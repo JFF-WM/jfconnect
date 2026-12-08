@@ -35,6 +35,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var windows: WindowStream
         private set
 
+    /** Gaming Mode's picture: one window as H.264, decoded onto a surface. */
+    lateinit var game: GameStream
+        private set
+
     /** True while the remote screen is showing: the phone's volume keys then control the PC. */
     @Volatile
     var volumeKeysActive = false
@@ -46,6 +50,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     /** True while a window is being dragged (modifier + left button held on the PC): taps and volume clicks must not let go. */
     @Volatile
     var dragging = false
+
+    /** True while Gaming Mode is open: physical gamepads attached to the phone forward to the PC. */
+    @Volatile
+    var gamingActive = false
 
     override fun onCreate() {
         super.onCreate()
@@ -75,6 +83,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         val sockets = http.newBuilder().socketFactory(NoDelayFactory()).pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
         client = RemoteClient(scope, sockets)
         windows = WindowStream(scope, sockets) { settings.value }
+        game = GameStream(scope, sockets) { settings.value }
 
         // Wi-Fi power save off while the PC is connected (pointer lag experiment, see LowLatency.kt)
         val wifi = WifiLatencyLock(this)

@@ -112,6 +112,13 @@ cards scrolled out of sight are not drawn. Nothing is asked of jff while the scr
 app is in the background. The server offers `/ws/windows` (list and pictures) and
 `POST /api/windows/<id>/focus`.
 
+**Gaming Mode.** *Play* on a window card opens that window full screen in landscape, as an H.264
+video stream: jff's `window-stream` (GPU VAAPI, x264 as the fallback), relayed by jfremote's
+`/ws/game/<id>` and decoded with `MediaCodec` in low-latency mode onto a `SurfaceView` (1080p at 60
+fps, about 10 Mbit/s: `GAME_*` in `GameScreen.kt`). The on-screen pad and any gamepad attached to the
+phone go to the PC as a virtual gamepad. With a jfremote that does not have `/ws/game` yet, the window
+is shown as the slower JPEG pictures of the windows screen.
+
 ## Dragging windows
 
 The remote screen has a **Drag a window** switch. Switched on, the PC gets the modifier key and the
