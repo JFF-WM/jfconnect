@@ -4,7 +4,9 @@ import android.Manifest
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -21,10 +23,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val Cream = Color(0xFFEBDBB2)
 private val Dark = Color(0xFF1D2021)
@@ -44,6 +50,8 @@ private val Colors = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as JfconnectApp
+
+    private var lastAxes: IntArray? = null
 
     // Bluetooth needs the "Nearby devices" permission: asked once when the app opens with it as the connection
     private var askedBluetooth = false
@@ -82,6 +90,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (app.gamingActive && isGamepadSource(event.source)) {
+            val btn = mapGamepadButton(event.keyCode)
+            if (btn != null) {
+                if (event.repeatCount == 0 &&
+                    (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
+                ) {
+                    app.client.send("gamepad_button", btn, if (event.action == KeyEvent.ACTION_DOWN) 1 else 0)
+                }
+                return true
+            }
+        }
         val isVolume = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
         if (isVolume && app.airActive && !app.dragging) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -98,6 +117,61 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (app.gamingActive &&
+            (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+            event.action == MotionEvent.ACTION_MOVE
+        ) {
+            fun stick(axis: Int): Int {
+                val v = event.getAxisValue(axis)
+                val clean = if (abs(v) < 0.08f) 0f else v.coerceIn(-1f, 1f)
+                return (clean * 32767f).roundToInt()
+            }
+            fun trigger(primary: Int, fallback: Int): Int {
+                val v = maxOf(event.getAxisValue(primary), event.getAxisValue(fallback)).coerceIn(0f, 1f)
+                return (v * 255f).roundToInt()
+            }
+            val axes = intArrayOf(
+                stick(MotionEvent.AXIS_X),
+                stick(MotionEvent.AXIS_Y),
+                stick(MotionEvent.AXIS_Z),
+                stick(MotionEvent.AXIS_RZ),
+                trigger(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE),
+                trigger(MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS),
+                event.getAxisValue(MotionEvent.AXIS_HAT_X).roundToInt().coerceIn(-1, 1),
+                event.getAxisValue(MotionEvent.AXIS_HAT_Y).roundToInt().coerceIn(-1, 1),
+            )
+            if (!axes.contentEquals(lastAxes)) {
+                lastAxes = axes
+                app.client.send(
+                    "gamepad_state",
+                    axes[0], axes[1], axes[2], axes[3], axes[4], axes[5], axes[6], axes[7],
+                )
+            }
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun isGamepadSource(source: Int): Boolean =
+        (source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+
+    private fun mapGamepadButton(keyCode: Int): String? = when (keyCode) {
+        KeyEvent.KEYCODE_BUTTON_A -> "BTN_SOUTH"
+        KeyEvent.KEYCODE_BUTTON_B -> "BTN_EAST"
+        KeyEvent.KEYCODE_BUTTON_X -> "BTN_WEST"
+        KeyEvent.KEYCODE_BUTTON_Y -> "BTN_NORTH"
+        KeyEvent.KEYCODE_BUTTON_L1 -> "BTN_TL"
+        KeyEvent.KEYCODE_BUTTON_R1 -> "BTN_TR"
+        KeyEvent.KEYCODE_BUTTON_START -> "BTN_START"
+        KeyEvent.KEYCODE_BUTTON_SELECT -> "BTN_SELECT"
+        KeyEvent.KEYCODE_BUTTON_MODE -> "BTN_MODE"
+        KeyEvent.KEYCODE_BUTTON_THUMBL -> "BTN_THUMBL"
+        KeyEvent.KEYCODE_BUTTON_THUMBR -> "BTN_THUMBR"
+        else -> null
     }
 }
 
@@ -125,7 +199,23 @@ private fun Root(app: JfconnectApp) {
                 )
             }
             composable("windows") {
-                WindowsScreen(app, onBack = { nav.popBackStack() }, onFocused = { nav.popBackStack() })
+                WindowsScreen(
+                    app,
+                    onBack = { nav.popBackStack() },
+                    onFocused = { nav.popBackStack() },
+                    onPlay = { id -> nav.navigate("game/$id") },
+                )
+            }
+            composable(
+                "game/{windowId}",
+                arguments = listOf(navArgument("windowId") { type = NavType.IntType }),
+            ) { entry ->
+                val windowId = entry.arguments?.getInt("windowId") ?: return@composable
+                GameScreen(
+                    app = app,
+                    windowId = windowId,
+                    onBack = { nav.popBackStack() },
+                )
             }
             composable("menu") {
                 MenuScreen(

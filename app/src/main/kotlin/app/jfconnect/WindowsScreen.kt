@@ -70,7 +70,7 @@ private val FocusedBorder = Color(0xFF458588)
  * screen is open, and only for the cards that are on screen.
  */
 @Composable
-fun WindowsScreen(app: JfconnectApp, onBack: () -> Unit, onFocused: () -> Unit) {
+fun WindowsScreen(app: JfconnectApp, onBack: () -> Unit, onFocused: () -> Unit, onPlay: (Int) -> Unit) {
     val stream = app.windows
     val windows by stream.windows.collectAsState()
     val frames by stream.frames.collectAsState()
@@ -87,18 +87,18 @@ fun WindowsScreen(app: JfconnectApp, onBack: () -> Unit, onFocused: () -> Unit) 
     val boxH = (boxW / THUMB_ASPECT).toInt()
 
     DisposableEffect(boxW) {
-        stream.open(boxW, boxH, LIVE_FPS)
-        onDispose { stream.close() }
+        stream.open(boxW, boxH, LIVE_FPS, owner = "windows")
+        onDispose { stream.close(owner = "windows") }
     }
     // the app drops the main socket when it goes to the background: the pictures stop with it
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stream.close() }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { stream.open(boxW, boxH, LIVE_FPS) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stream.close(owner = "windows") }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { stream.open(boxW, boxH, LIVE_FPS, owner = "windows") }
 
     val grid = rememberLazyGridState()
     LaunchedEffect(grid) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Int } }
             .distinctUntilChanged()
-            .collect { stream.setVisible(it) }
+            .collect { stream.setVisible(it, owner = "windows") }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -108,7 +108,7 @@ fun WindowsScreen(app: JfconnectApp, onBack: () -> Unit, onFocused: () -> Unit) 
         if (problem != null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(problem, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                TextButton(onClick = { stream.close(); stream.open(boxW, boxH, LIVE_FPS) }) { Text("Retry") }
+                TextButton(onClick = { stream.close(owner = "windows"); stream.open(boxW, boxH, LIVE_FPS, owner = "windows") }) { Text("Retry") }
             }
         } else if (link != Link.Connected) {
             Text("Connecting…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -139,6 +139,7 @@ fun WindowsScreen(app: JfconnectApp, onBack: () -> Unit, onFocused: () -> Unit) 
                             }
                         }
                     },
+                    onPlay = { onPlay(window.id) },
                 )
             }
         }
@@ -151,6 +152,7 @@ private fun WindowCard(
     frame: androidx.compose.ui.graphics.ImageBitmap?,
     iconUrl: String,
     onClick: () -> Unit,
+    onPlay: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Column(
@@ -209,6 +211,9 @@ private fun WindowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (!window.private) {
+                TextButton(onClick = onPlay) { Text("Play") }
             }
         }
     }

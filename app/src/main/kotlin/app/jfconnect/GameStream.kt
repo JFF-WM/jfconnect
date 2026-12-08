@@ -1,0 +1,347 @@
+package app.jfconnect
+
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.os.Build
+import android.view.Surface
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONException
+import org.json.JSONObject
+import java.nio.ByteBuffer
+
+/** What the game picture is doing. */
+sealed interface GameState {
+    data object Idle : GameState
+    data object Connecting : GameState
+
+    /** The PC's jfremote has no game streaming (it is older): the caller can fall back to pictures. */
+    data object Unsupported : GameState
+
+    /** Frames are being decoded; the picture is [width] x [height]. */
+    data class Playing(val width: Int, val height: Int, val encoder: String?) : GameState
+    data class Failed(val reason: String, val retryable: Boolean) : GameState
+}
+
+/**
+ * Gaming Mode's picture: one window of the PC as H.264, from the `/ws/game/<id>` websocket of the
+ * jfremote server (which relays jff's `window-stream`), decoded by MediaCodec straight onto a
+ * [Surface].
+ *
+ * Every websocket message is one jff frame: `[u32 len][u32 flags][u16 w][u16 h][u64 pts_us]` (big
+ * endian, flag 1 = keyframe, 2 = end of stream) and the Annex-B access unit. The decoder is made on
+ * the first keyframe (it carries SPS + PPS) and again when the picture changes size. A frame that
+ * cannot be given to the decoder is dropped, and then nothing is shown until the next keyframe;
+ * when that takes too long the stream is asked for again, which starts with a keyframe.
+ */
+class GameStream(
+    private val scope: CoroutineScope,
+    private val http: OkHttpClient,
+    private val settings: () -> Settings,
+) {
+    private val _state = MutableStateFlow<GameState>(GameState.Idle)
+    val state: StateFlow<GameState> = _state.asStateFlow()
+
+    private var socket: WebSocket? = null
+    private var generation = 0
+    private var wanted = false
+    private var retry: Job? = null
+    private var watchdog: Job? = null
+
+    private var windowId = 0
+    private var surface: Surface? = null
+    private var query = ""
+
+    // only touched by the websocket's reader thread (and by [teardown] once that thread is gone)
+    private var codec: MediaCodec? = null
+    private var codecW = 0
+    private var codecH = 0
+    private var needKey = true
+    private var needKeySince = 0L
+
+    /** What jff or jfremote said when it could not stream: retrying will not change it. */
+    @Volatile
+    private var fatal: String? = null
+    private var renderThread: Thread? = null
+
+    /**
+     * Starts the stream for [windowId] onto [surface]: a picture that fits [boxW] x [boxH], at most
+     * [fps] a second, about [bitrateKbps]. Starting again (a new surface, say) replaces the old one.
+     */
+    @Synchronized
+    fun start(windowId: Int, surface: Surface, boxW: Int, boxH: Int, fps: Int, bitrateKbps: Int) {
+        stopLocked()
+        this.windowId = windowId
+        this.surface = surface
+        this.query = "w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps"
+        wanted = true
+        connect()
+    }
+
+    @Synchronized
+    fun stop() = stopLocked()
+
+    private fun stopLocked() {
+        wanted = false
+        retry?.cancel()
+        watchdog?.cancel()
+        generation++
+        socket?.close(1000, null)
+        socket = null
+        teardown()
+        surface = null
+        _state.value = GameState.Idle
+    }
+
+    private fun connect() {
+        generation++
+        socket?.cancel()
+        socket = null
+        teardown()
+        val s = settings()
+        if (!s.configured) {
+            _state.value = GameState.Failed("Not paired with a PC", retryable = false)
+            return
+        }
+        _state.value = GameState.Connecting
+        fatal = null
+        needKey = true
+        needKeySince = now()
+        try {
+            val request = Request.Builder()
+                .url(s.wsUrl("/ws/game/$windowId?$query"))
+                .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
+                .build()
+            socket = http.newWebSocket(request, Listener(generation))
+        } catch (e: IllegalArgumentException) {
+            _state.value = GameState.Failed("Invalid address", retryable = false)
+        }
+        watchKeyframes(generation)
+    }
+
+    /** A stream that connected but never shows a picture is asked for again. */
+    private fun watchKeyframes(gen: Int) {
+        watchdog?.cancel()
+        watchdog = scope.launch {
+            while (true) {
+                delay(3000)
+                synchronized(this@GameStream) {
+                    if (gen != generation || !wanted) return@launch
+                    // connected, but no keyframe to start from for a while: ask for the stream again
+                    if (socket != null && needKey && now() - needKeySince > 3000) connect()
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun lost(gen: Int, reason: String, retryable: Boolean) {
+        if (gen != generation) return
+        socket = null
+        teardown()
+        _state.value = GameState.Failed(reason, retryable)
+        if (wanted && retryable) {
+            retry = scope.launch {
+                delay(2000)
+                synchronized(this@GameStream) { if (wanted && socket == null) connect() }
+            }
+        }
+    }
+
+    private fun now() = System.nanoTime() / 1_000_000
+
+    // ---- decoder ----------------------------------------------------------------------------------
+
+    private fun ensureCodec(w: Int, h: Int): Boolean {
+        if (codec != null && codecW == w && codecH == h) return true
+        teardown()
+        val target = surface ?: return false
+        if (!target.isValid) return false
+        return try {
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                if (Build.VERSION.SDK_INT >= 23) {
+                    setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                }
+            }
+            val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            c.configure(format, target, null, 0)
+            c.start()
+            codec = c
+            codecW = w
+            codecH = h
+            renderThread = Thread({ drain(c) }, "jfconnect-game-render").apply { start() }
+            true
+        } catch (e: Exception) {
+            codec = null
+            false
+        }
+    }
+
+    /** Shows the newest decoded picture right away; older ones that are waiting are dropped. */
+    private fun drain(c: MediaCodec) {
+        val info = MediaCodec.BufferInfo()
+        try {
+            while (!Thread.currentThread().isInterrupted) {
+                var index = c.dequeueOutputBuffer(info, 10_000)
+                if (index < 0) continue // timeout, or the output format changed
+                while (true) {
+                    val newer = c.dequeueOutputBuffer(info, 0)
+                    if (newer < 0) break
+                    c.releaseOutputBuffer(index, false) // too late: skip it
+                    index = newer
+                }
+                c.releaseOutputBuffer(index, true)
+            }
+        } catch (e: Exception) {
+            // the codec was stopped: that is how this thread ends
+        }
+    }
+
+    private fun teardown() {
+        val c = codec ?: return
+        codec = null
+        try { c.stop() } catch (_: Exception) {}
+        try { c.release() } catch (_: Exception) {}
+        renderThread?.interrupt()
+        renderThread = null
+        codecW = 0
+        codecH = 0
+    }
+
+    @Synchronized
+    private fun feed(raw: ByteArray) {
+        if (raw.size <= HEADER) return
+        val flags = int(raw, 4)
+        val w = short(raw, 8)
+        val h = short(raw, 10)
+        val pts = long(raw, 12)
+        val key = flags and 1 != 0
+        if (needKey && !key) return // nothing to decode from until a keyframe
+        if (!ensureCodec(w, h)) {
+            waitForKey()
+            return
+        }
+        val c = codec ?: return
+        try {
+            val index = c.dequeueInputBuffer(if (key) 20_000 else 2_000)
+            if (index < 0) {
+                // the decoder cannot keep up: dropping a delta frame breaks the ones after it
+                if (!key) waitForKey()
+                return
+            }
+            val buffer: ByteBuffer = c.getInputBuffer(index) ?: return
+            val size = raw.size - HEADER
+            if (size > buffer.capacity()) {
+                c.queueInputBuffer(index, 0, 0, pts, 0)
+                waitForKey()
+                return
+            }
+            buffer.clear()
+            buffer.put(raw, HEADER, size)
+            c.queueInputBuffer(index, 0, size, pts, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            if (key) needKey = false
+            val playing = _state.value
+            if (playing !is GameState.Playing || playing.width != w || playing.height != h) {
+                _state.value = GameState.Playing(w, h, (playing as? GameState.Playing)?.encoder)
+            }
+        } catch (e: Exception) {
+            // a decoder that broke is made again from the next keyframe
+            teardown()
+            waitForKey()
+        }
+    }
+
+    private fun waitForKey() {
+        if (!needKey) needKeySince = now()
+        needKey = true
+    }
+
+    private fun handleText(text: String) {
+        val json = try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            return
+        }
+        json.optString("error").takeIf { it.isNotEmpty() }?.let { message ->
+            // the window going away is worth another try, anything else (no encoder, private window) is not
+            val again = message == "The window stream ended"
+            if (!again) fatal = message
+            synchronized(this) { _state.value = GameState.Failed(message, retryable = again) }
+        }
+        json.optJSONObject("stream")?.let { info ->
+            val encoder = info.optString("encoder").takeIf { it.isNotEmpty() }
+            val w = info.optInt("width")
+            val h = info.optInt("height")
+            if (w > 0 && h > 0) _state.value = GameState.Playing(w, h, encoder)
+        }
+    }
+
+    private inner class Listener(private val gen: Int) : WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (gen == generation) handleText(text)
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (gen == generation) feed(bytes.toByteArray())
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            val said = fatal
+            if (said != null) lost(gen, said, retryable = false)
+            else lost(gen, "The game stream ended", retryable = code != 1008)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val code = response?.code
+            val tls = t is javax.net.ssl.SSLException
+            val linkError = if (settings().bluetooth) BluetoothBridge.lastError else null
+            val reason = when {
+                linkError != null -> linkError
+                code == 401 -> "Unauthorized: pair this phone again"
+                code == 403 -> "This phone is not allowed to play (view-only)"
+                code == 429 -> "Too many failed attempts: try again later"
+                tls -> "The PC's certificate is not the one this phone was paired with: pair again"
+                response != null -> "Server answered ${response.code}"
+                else -> t.message ?: "Connection failed"
+            }
+            if (code == 404) synchronized(this@GameStream) {
+                if (gen == generation) {
+                    socket = null
+                    teardown()
+                    _state.value = GameState.Unsupported
+                }
+                return
+            }
+            lost(gen, reason, retryable = linkError != null || (code != 401 && code != 403 && code != 429 && !tls))
+        }
+    }
+
+    private companion object {
+        const val HEADER = 20
+
+        fun int(b: ByteArray, o: Int) =
+            ((b[o].toInt() and 0xff) shl 24) or ((b[o + 1].toInt() and 0xff) shl 16) or
+                ((b[o + 2].toInt() and 0xff) shl 8) or (b[o + 3].toInt() and 0xff)
+
+        fun short(b: ByteArray, o: Int) = ((b[o].toInt() and 0xff) shl 8) or (b[o + 1].toInt() and 0xff)
+
+        fun long(b: ByteArray, o: Int): Long {
+            var v = 0L
+            for (i in 0 until 8) v = (v shl 8) or (b[o + i].toLong() and 0xff)
+            return v
+        }
+    }
+}
