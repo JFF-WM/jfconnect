@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
+fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -> Unit) {
     val saved by app.settings.collectAsState()
     val link by app.client.link.collectAsState()
     var host by remember { mutableStateOf(saved.host) }
@@ -397,6 +397,12 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit) {
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
+
+            OutlinedButton(
+                enabled = link == Link.Connected,
+                onClick = onConnectionTest,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Connection test") }
         }
     }
 }
