@@ -27,6 +27,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 sealed interface Link {
@@ -38,6 +39,14 @@ sealed interface Link {
 
 /** The server's answer to one uploaded file: [text] is what it said (where it saved the file, or why it did not). */
 data class UploadResult(val ok: Boolean, val text: String)
+
+/** What the server answered to a `jff_ping`: when it arrived here, how long jfremote waited for jff, or why jff did not answer. */
+private class JffPong(val arrivedNs: Long, val serverMs: Double?, val error: String?)
+
+/** A `jff_ping` that came back: [totalMs] phone to jff and back, [serverMs] the part between jfremote and jff, [error] set when jff did not answer. */
+class JffTrip(val totalMs: Double, val serverMs: Double?, val error: String?)
+
+private const val LOST = Long.MIN_VALUE
 
 /** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server. */
 data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3)
@@ -78,6 +87,10 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     private val cursorWaiters = ConcurrentLinkedQueue<CompletableDeferred<Pair<Double, Double>?>>()
     private val clipboardWaiters = ConcurrentLinkedQueue<CompletableDeferred<String?>>()
     private val uploadWaiters = ConcurrentLinkedQueue<CompletableDeferred<UploadResult>>()
+
+    // the connection test's probes: the reply carries what the probe sent (System.nanoTime), so it finds its waiter
+    private val pongWaiters = ConcurrentHashMap<Long, CompletableDeferred<Long>>()
+    private val jffWaiters = ConcurrentHashMap<Long, CompletableDeferred<JffPong>>()
 
     @Synchronized
     fun start(s: Settings, applyScale: Boolean = true) {
@@ -133,6 +146,35 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     }
 
     private fun inputAgeMs(eventMs: Long) = if (eventMs == 0L) 0L else (SystemClock.uptimeMillis() - eventMs).coerceAtLeast(0)
+
+    /** Milliseconds for a `ping` to reach jfremote's message loop and come back; null when no `pong` came within [timeoutMs]. */
+    suspend fun ping(timeoutMs: Long = 2000): Double? {
+        val sentNs = System.nanoTime()
+        val waiter = CompletableDeferred<Long>()
+        pongWaiters[sentNs] = waiter
+        try {
+            if (!send("ping", sentNs)) return null
+            val arrivedNs = withTimeoutOrNull(timeoutMs) { waiter.await() } ?: return null
+            return if (arrivedNs == LOST) null else (arrivedNs - sentNs) / 1_000_000.0
+        } finally {
+            pongWaiters.remove(sentNs)
+        }
+    }
+
+    /** A `jff_ping`: jfremote sends `ping` to jff and answers when jff has. Null when nothing came within [timeoutMs]. */
+    suspend fun jffPing(timeoutMs: Long = 2000): JffTrip? {
+        val sentNs = System.nanoTime()
+        val waiter = CompletableDeferred<JffPong>()
+        jffWaiters[sentNs] = waiter
+        try {
+            if (!send("jff_ping", sentNs)) return null
+            val pong = withTimeoutOrNull(timeoutMs) { waiter.await() } ?: return null
+            if (pong.arrivedNs == LOST) return null
+            return JffTrip((pong.arrivedNs - sentNs) / 1_000_000.0, pong.serverMs, pong.error)
+        } finally {
+            jffWaiters.remove(sentNs)
+        }
+    }
 
     /** For upload_file, whose args is an object and not a list. */
     fun sendObject(command: String, args: JSONObject): Boolean {
@@ -209,6 +251,8 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
         while (true) cursorWaiters.poll()?.complete(null) ?: break
         while (true) clipboardWaiters.poll()?.complete(null) ?: break
         while (true) uploadWaiters.poll()?.complete(UploadResult(false, "Connection lost")) ?: break
+        for (key in pongWaiters.keys.toList()) pongWaiters.remove(key)?.complete(LOST)
+        for (key in jffWaiters.keys.toList()) jffWaiters.remove(key)?.complete(JffPong(LOST, null, "Connection lost"))
     }
 
     @Synchronized
@@ -249,7 +293,24 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                 }
                 value.has("pong") -> {
                     val sentNs = value.optLong("pong", 0L)
-                    if (sentNs != 0L) lag.pong((System.nanoTime() - sentNs) / 1_000_000)
+                    if (sentNs != 0L) {
+                        val arrivedNs = System.nanoTime()
+                        pongWaiters.remove(sentNs)?.complete(arrivedNs)
+                        lag.pong((arrivedNs - sentNs) / 1_000_000)
+                    }
+                }
+                value.has("jff_pong") -> {
+                    val sentNs = value.optLong("jff_pong", 0L)
+                    val serverMs = if (value.has("jff_ms")) value.optDouble("jff_ms") else null
+                    jffWaiters.remove(sentNs)?.complete(
+                        JffPong(System.nanoTime(), serverMs, value.optString("failed").ifBlank { null }),
+                    )
+                }
+                // a jfremote older than jff_ping: the test says so, the snackbar would repeat it ten times a second
+                value.optString("error") == "Unknown command: jff_ping" -> {
+                    for (key in jffWaiters.keys.toList()) {
+                        jffWaiters.remove(key)?.complete(JffPong(System.nanoTime(), null, "jfremote has no jff_ping: update it"))
+                    }
                 }
                 value.has("clipboard") -> clipboardWaiters.poll()?.complete(value.optString("clipboard"))
                 value.has("error") -> {

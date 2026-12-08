@@ -236,12 +236,17 @@ private fun Root(app: JfconnectApp) {
             composable("monitors") { MonitorsScreen(app, onBack = { nav.popBackStack() }) }
             composable("clipboard") { ClipboardScreen(app, onBack = { nav.popBackStack() }) }
             composable("settings") {
-                SettingsScreen(app, onDone = {
-                    // first run has nothing to go back to
-                    if (nav.previousBackStackEntry != null) nav.popBackStack()
-                    else nav.navigate("remote") { popUpTo("settings") { inclusive = true } }
-                })
+                SettingsScreen(
+                    app,
+                    onDone = {
+                        // first run has nothing to go back to
+                        if (nav.previousBackStackEntry != null) nav.popBackStack()
+                        else nav.navigate("remote") { popUpTo("settings") { inclusive = true } }
+                    },
+                    onConnectionTest = { nav.navigate("conntest") },
+                )
             }
+            composable("conntest") { ConnectionTestScreen(app, onBack = { nav.popBackStack() }) }
         }
     }
 }
