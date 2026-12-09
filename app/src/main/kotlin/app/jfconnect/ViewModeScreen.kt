@@ -49,6 +49,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -73,6 +75,45 @@ private const val GAME_MAX_H = 1080
 private const val GAME_FPS = 60
 private const val GAME_BITRATE_KBPS = 10_000
 private const val TAP_MS = 200L
+
+/**
+ * The bar of pen mode: (label, key as VirtualInput.press_key names it). Krita's shortcuts, which
+ * most other drawing programs share: undo, redo, brush, eraser, brush smaller and bigger, save.
+ */
+private val PEN_KEYS = listOf(
+    "Undo" to "C-KEY_Z",
+    "Redo" to "C-KEY_Y",
+    "Brush" to "KEY_B",
+    "Eraser" to "KEY_E",
+    "[" to "KEY_LEFTBRACE",
+    "]" to "KEY_RIGHTBRACE",
+    "Save" to "C-KEY_S",
+)
+
+/**
+ * A touch whose contact patch is narrower than this (in mm) is a pen tip, not a finger: a rubber
+ * stylus reports as a finger but touches a much smaller area. A finger is about 8 to 14 mm.
+ */
+private const val THIN_TIP_MM = 5f
+
+/**
+ * The width in mm of the contact patch of the touch that went down last, 0 when the screen does
+ * not report one. MainActivity.dispatchTouchEvent writes it before Compose sees the touch.
+ */
+object LastTouch {
+    @Volatile
+    var mm = 0f
+}
+
+/**
+ * True for an active pen (stylus, eraser) and for a thin passive tip. A pen has no long press to
+ * wait for: the drag starts the moment it touches.
+ */
+private fun isPenTip(change: PointerInputChange): Boolean {
+    if (change.type == PointerType.Stylus || change.type == PointerType.Eraser) return true
+    val mm = LastTouch.mm
+    return mm > 0f && mm < THIN_TIP_MM // 0: no size reported, treat it as a finger
+}
 private const val MOVE_INTERVAL_MS = 16L
 private const val SCROLL_PX_PER_NOTCH = 80f
 
@@ -115,6 +156,8 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     }
 
     var keyboardOn by remember { mutableStateOf(false) }
+    // every touch draws at once, whatever it looks like (see PointerLayer)
+    var penMode by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val ime = LocalSoftwareKeyboardController.current
@@ -253,6 +296,7 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         PointerLayer(
             client = app.client,
             windowId = windowId,
+            alwaysPen = penMode,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -264,6 +308,17 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (penMode) {
+                // pen mode swaps the whole bar for the drawing keys
+                PEN_KEYS.forEach { (label, key) ->
+                    TextButton(onClick = { app.client.send("press_key", key) }) {
+                        Text(label, color = Color.White)
+                    }
+                }
+                TextButton(onClick = { penMode = false }) {
+                    Text("Pen on", color = MaterialTheme.colorScheme.primary)
+                }
+            } else {
             TextButton(onClick = {
                 when {
                     !micPermissionGranted && !micDeniedPermanently -> {
@@ -303,6 +358,9 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                     color = if (isListening) MaterialTheme.colorScheme.error else Color.White,
                 )
             }
+            TextButton(onClick = { penMode = true }) {
+                Text("Pen", color = Color.White)
+            }
             TextButton(onClick = { keyboardOn = !keyboardOn }) {
                 Text(if (keyboardOn) "Hide keyboard" else "Keyboard", color = Color.White)
             }
@@ -310,6 +368,7 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                 Text("Esc", color = Color.White)
             }
             TextButton(onClick = onBack) { Text("Exit", color = Color.White) }
+            }
         }
 
         if (keyboardOn) {
@@ -358,9 +417,11 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
 private fun PointerLayer(
     client: RemoteClient,
     windowId: Int,
+    alwaysPen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val idState by rememberUpdatedState(windowId)
+    val penState by rememberUpdatedState(alwaysPen)
 
     Box(
         modifier.pointerInput(Unit) {
@@ -375,6 +436,32 @@ private fun PointerLayer(
 
             awaitEachGesture {
                 val first = awaitFirstDown(requireUnconsumed = false)
+
+                // A pen holds the left button from the first touch to the lift (drawing, drag and
+                // drop), with no wait. Other fingers and a resting palm are ignored meanwhile.
+                if (penState || isPenTip(first)) {
+                    val (sx, sy) = norm(first.position)
+                    client.send("window_pointer_drag", idState, sx, sy, "start")
+                    first.consume()
+                    var lastMove = first.uptimeMillis
+                    var pressed = true
+                    while (pressed) {
+                        val event = awaitPointerEvent()
+                        val c = event.changes.firstOrNull { it.id == first.id }
+                        if (c == null) break
+                        // the last point is always sent, so the stroke ends where the pen lifted
+                        if (!c.pressed || c.uptimeMillis - lastMove >= MOVE_INTERVAL_MS) {
+                            val (fx, fy) = norm(c.position)
+                            client.send("window_pointer_drag", idState, fx, fy, "move")
+                            lastMove = c.uptimeMillis
+                        }
+                        pressed = c.pressed
+                        event.changes.forEach { it.consume() }
+                    }
+                    client.send("window_pointer_drag", idState, 0.0, 0.0, "end")
+                    return@awaitEachGesture
+                }
+
                 val startTime = first.uptimeMillis
                 var endTime = startTime
                 var maxFingers = 1

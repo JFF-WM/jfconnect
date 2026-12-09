@@ -124,6 +124,15 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** Remembers how wide each new touch is, so view mode can tell a thin pen tip from a finger. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            val major = event.getTouchMajor(event.actionIndex)
+            LastTouch.mm = if (major > 0f) major / resources.displayMetrics.density * 25.4f / 160f else 0f
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (app.gamingActive &&
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
