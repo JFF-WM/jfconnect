@@ -39,6 +39,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var game: GameStream
         private set
 
+    /** Gaming Mode's sound: the sound of the same window as raw PCM. */
+    lateinit var audio: AudioStream
+        private set
+
     /** True while the remote screen is showing: the phone's volume keys then control the PC. */
     @Volatile
     var volumeKeysActive = false
@@ -84,6 +88,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         client = RemoteClient(scope, sockets)
         windows = WindowStream(scope, sockets) { settings.value }
         game = GameStream(scope, sockets) { settings.value }
+        audio = AudioStream(scope, sockets) { settings.value }
 
         // Wi-Fi power save off while the PC is connected (pointer lag experiment, see LowLatency.kt)
         val wifi = WifiLatencyLock(this)
