@@ -25,9 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -35,10 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import java.util.Locale
 
 /**
  * A button that records speech and forwards the recognised text to the PC.
- * It fits seamlessly into the main layout's bottom row alongside the keyboard and volume keys.
  */
 @Composable
 fun VoiceInputButton(
@@ -101,10 +99,12 @@ fun VoiceInputButton(
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() { isListening = false }
                 override fun onError(error: Int) { isListening = false }
+                
                 override fun onResults(results: Bundle?) {
                     isListening = false
                     val result = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
+                    
                     if (!result.isNullOrBlank()) {
                         result.forEach { c ->
                             Keys.forChar(c)?.let { app.client.send("press_key", it) }
@@ -113,8 +113,11 @@ fun VoiceInputButton(
                                     app.client.send("press_key", "S-KEY_INSERT")
                                 }
                         }
+                        // Send Enter after the text is typed
+                        app.client.send("press_key", "KEY_ENTER")
                     }
                 }
+                
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             }
@@ -128,8 +131,6 @@ fun VoiceInputButton(
     }
 
     val missingPermission = !micPermissionGranted
-
-    // Use the same visual style as your other keys (Gruv colors, rounded corners)
     val bg = if (isListening) MaterialTheme.colorScheme.error else Gruv.Key
     val bgPressed = if (isListening) MaterialTheme.colorScheme.error else Gruv.KeyDown
     val iconColor = if (isListening) Color.White else Gruv.Cream
@@ -143,6 +144,7 @@ fun VoiceInputButton(
             when {
                 !micPermissionGranted && !micDeniedPermanently ->
                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                
                 !micPermissionGranted && micDeniedPermanently ->
                     context.startActivity(
                         Intent(
@@ -150,14 +152,16 @@ fun VoiceInputButton(
                             Uri.parse("package:${context.packageName}"),
                         ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                     )
+                
                 isListening -> speechRecognizer?.stopListening()
+                
                 else -> {
                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(
                             RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
                         )
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault())
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
                     }
                     speechRecognizer?.startListening(intent)
                 }
@@ -168,7 +172,7 @@ fun VoiceInputButton(
             imageVector = if (missingPermission) Icons.Default.MicOff else Icons.Default.Mic,
             contentDescription = "Voice input",
             tint = iconColor,
-            modifier = Modifier.fillMaxHeight(0.55f) // Scales the icon to fit nicely inside the button
+            modifier = Modifier.fillMaxHeight(0.55f)
         )
     }
 }
