@@ -59,6 +59,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val game by app.game.state.collectAsState()
+    val muted by app.audio.muted.collectAsState()
+    val audioError by app.audio.error.collectAsState()
     var showControls by remember { mutableStateOf(true) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
     // away stops the stream, and that must not bring the surface (and the 404) back.
@@ -77,10 +79,12 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             }
         }
         app.gamingActive = true
+        app.audio.start(windowId)
 
         onDispose {
             app.gamingActive = false
             app.game.stop()
+            app.audio.stop()
             app.client.send("gamepad_reset")
             activity?.requestedOrientation = prevOrientation
             activity?.window?.let { win ->
@@ -200,6 +204,9 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            TextButton(onClick = { app.audio.setMuted(!muted) }) {
+                Text(if (muted) "Sound off" else "Sound on", color = if (audioError != null && !muted) MaterialTheme.colorScheme.error else Color.White)
+            }
             TextButton(onClick = { showControls = !showControls }) {
                 Text(if (showControls) "Hide Pad" else "Show Pad", color = Color.White)
             }
