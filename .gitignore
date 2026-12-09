@@ -40,3 +40,4 @@ out/
 captures/
 .navigation/
 local.properties
+kls_database.db

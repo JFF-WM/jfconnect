@@ -116,7 +116,7 @@ app is in the background. The server offers `/ws/windows` (list and pictures) an
 video stream: jff's `window-stream` (GPU VAAPI, x264 as the fallback), relayed by jfremote's
 `/ws/game/<id>` and decoded with `MediaCodec` in low-latency mode onto a `SurfaceView` (1080p at 60
 fps, about 10 Mbit/s: `GAME_*` in `GameScreen.kt`). The on-screen pad and any gamepad attached to the
-phone go to the PC as a virtual gamepad. With a jfremote that does not have `/ws/game` yet, the window
+phone go to the PC as a virtual gamepad. Touching the picture touches the window on the PC at the same spot (`window_pointer`): the pointer follows the finger, a short tap clicks there, two fingers scroll, a short two-finger tap right-clicks (the *Touch on/off* button in the top bar switches this). With a jfremote that does not have `/ws/game` yet, the window
 is shown as the slower JPEG pictures of the windows screen.
 
 ## Dragging windows

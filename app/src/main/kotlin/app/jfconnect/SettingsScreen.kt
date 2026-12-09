@@ -51,6 +51,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var bluetooth by remember { mutableStateOf(saved.bluetooth) }
     var btAddress by remember { mutableStateOf(saved.btAddress) }
     var btName by remember { mutableStateOf(saved.btName) }
+    var manualMac by remember { mutableStateOf(saved.manualMac) }
     var btAllowed by remember { mutableStateOf(BluetoothBridge.hasPermission(context)) }
     var btDevices by remember { mutableStateOf(BluetoothBridge.pairedDevices(context)) }
     // the user said no to Android's question (it may not be shown again), and what waits for the answer
@@ -94,7 +95,14 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             try {
                 // the bridge must reach the PC before the pairing request goes through it
                 if (bluetooth) app.bridge.use(address)
-                val result = pairWithServer(app.pairingClient(), invite, android.os.Build.MODEL, viaBluetooth = bluetooth)
+                val result = pairWithServer(
+                    app.pairingClient(),
+                    invite,
+                    phoneName(context),
+                    viaBluetooth = bluetooth,
+                    manualMac = manualMac,
+                    mode = app.client.currentMode,
+                )
                 host = invite.host
                 port = invite.port.toString()
                 if (bluetooth) {
@@ -111,6 +119,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                         bluetooth = bluetooth,
                         btAddress = btAddress,
                         btName = btName,
+                        manualMac = manualMac.trim().lowercase(),
                     ),
                 )
                 pairMessage = "Paired as ${result.name} (${if (result.permissions == "view") "view only" else "full control"})"
@@ -361,6 +370,17 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            OutlinedTextField(
+                value = manualMac,
+                onValueChange = { manualMac = it.trim() },
+                label = { Text("Phone MAC address (optional)") },
+                placeholder = { Text("aa:bb:cc:dd:ee:ff") },
+                supportingText = {
+                    Text("Fallback sent to the PC on Android 10+, where Android hides the Wi-Fi MAC from apps.")
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Button(
                 enabled = if (bluetooth) btAddress.isNotBlank() else host.isNotBlank() && portNumber != null,
                 onClick = {
@@ -372,6 +392,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                                 bluetooth = bluetooth,
                                 btAddress = btAddress,
                                 btName = btName,
+                                manualMac = manualMac.trim().lowercase(),
                                 invertScroll = invert,
                                 volumeKeys = volume,
                                 airSensitivity = air.toInt(),

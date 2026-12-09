@@ -1,5 +1,6 @@
 package app.jfconnect
 
+import android.os.Build
 import android.os.SystemClock
 import android.util.Base64
 import kotlinx.coroutines.CompletableDeferred
@@ -55,7 +56,12 @@ data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3)
  * The /ws websocket of the jfremote server: every command is `{"command": ..., "args": [...]}`.
  * Reconnects by itself (1 s, 2 s, 4 s, then every 5 s) until [stop] is called.
  */
-class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpClient) {
+class RemoteClient(
+    private val scope: CoroutineScope,
+    private val http: OkHttpClient,
+    private val connectionTracker: ConnectionTracker? = null,
+    private val deviceName: () -> String = { Build.MODEL },
+) {
     private val _link = MutableStateFlow<Link>(Link.Disconnected)
     val link: StateFlow<Link> = _link.asStateFlow()
 
@@ -180,6 +186,32 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
     fun sendObject(command: String, args: JSONObject): Boolean {
         val msg = JSONObject().put("command", command).put("args", args)
         return socket?.send(msg.toString()) ?: false
+    }
+
+    @Volatile
+    var currentMode: String = "touchpad"
+        private set
+
+    /** Updates the active smartphone mode (e.g. "touchpad", "airmouse", "game", "view") and notifies the server. */
+    fun updateMode(mode: String) {
+        val normalized = mode.trim().ifEmpty { "remote" }
+        if (currentMode == normalized) return
+        currentMode = normalized
+        sendClientInfo()
+    }
+
+    /** Sends the phone's current mode, outbound IP, MAC address, and transport over /ws. */
+    fun sendClientInfo(ws: WebSocket? = socket): Boolean {
+        val target = ws ?: return false
+        val info = connectionTracker?.snapshot() ?: ConnectionEndpointInfo("", null, "network")
+        val args = JSONObject()
+            .put("mode", currentMode)
+            .put("client_ip", info.clientIp)
+            .put("mac", info.macAddress ?: JSONObject.NULL)
+            .put("transport", info.transport)
+            .put("model", deviceName())
+        val msg = JSONObject().put("command", "client_info").put("args", args)
+        return target.send(msg.toString())
     }
 
     /**
@@ -312,6 +344,8 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                         jffWaiters.remove(key)?.complete(JffPong(System.nanoTime(), null, "jfremote has no jff_ping: update it"))
                     }
                 }
+                // a jfremote older than client_info: ignore silently instead of flashing a snackbar
+                value.optString("error") == "Unknown command: client_info" -> Unit
                 value.has("clipboard") -> clipboardWaiters.poll()?.complete(value.optString("clipboard"))
                 value.has("error") -> {
                     val error = value.optString("error")
@@ -347,6 +381,7 @@ class RemoteClient(private val scope: CoroutineScope, private val http: OkHttpCl
                 }
             }
             webSocket.send("""{"command":"get_config_value"}""")
+            sendClientInfo(webSocket)
             // the server holds the scale until this socket closes, then puts the monitors back
             val scale = settings.outputScale
             if (applyScale && scale in OUTPUT_SCALE_RANGE) {

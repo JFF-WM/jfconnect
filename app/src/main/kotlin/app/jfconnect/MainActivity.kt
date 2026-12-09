@@ -20,12 +20,15 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.collectLatest
@@ -157,7 +160,7 @@ class MainActivity : ComponentActivity() {
 
     private fun isGamepadSource(source: Int): Boolean =
         (source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
-            (source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                (source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
 
     private fun mapGamepadButton(keyCode: Int): String? = when (keyCode) {
         KeyEvent.KEYCODE_BUTTON_A -> "BTN_SOUTH"
@@ -180,6 +183,17 @@ private fun Root(app: JfconnectApp) {
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     val start = if (app.settings.value.configured) "remote" else "settings"
+    val settings by app.settings.collectAsState()
+    val backStack by nav.currentBackStackEntryAsState()
+    val activeMode = when (val route = backStack?.destination?.route) {
+        "remote" -> if (settings.airEnabled) "airmouse" else "touchpad"
+        null -> if (start == "remote") (if (settings.airEnabled) "airmouse" else "touchpad") else start
+        else -> route.substringBefore("/")
+    }
+
+    LaunchedEffect(activeMode) {
+        app.client.updateMode(activeMode)
+    }
 
     LaunchedEffect(Unit) {
         app.client.events.collectLatest { snackbar.showSnackbar(it) }
@@ -204,6 +218,18 @@ private fun Root(app: JfconnectApp) {
                     onBack = { nav.popBackStack() },
                     onFocused = { nav.popBackStack() },
                     onPlay = { id -> nav.navigate("game/$id") },
+                    onView = { id -> nav.navigate("view/$id") },
+                )
+            }
+            composable(
+                "view/{windowId}",
+                arguments = listOf(navArgument("windowId") { type = NavType.IntType }),
+            ) { entry ->
+                val windowId = entry.arguments?.getInt("windowId") ?: return@composable
+                ViewModeScreen(
+                    app = app,
+                    windowId = windowId,
+                    onBack = { nav.popBackStack() },
                 )
             }
             composable(

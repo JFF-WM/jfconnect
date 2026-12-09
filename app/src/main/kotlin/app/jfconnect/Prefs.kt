@@ -45,6 +45,8 @@ data class Settings(
     /** The PC's Bluetooth address, and the name Android knows it by, when [bluetooth]. */
     val btAddress: String = "",
     val btName: String = "",
+    /** Optional manual MAC address fallback for Android 10+ where the OS hides hardware MACs. */
+    val manualMac: String = "",
 ) {
     val configured: Boolean
         get() = (if (bluetooth) btAddress.isNotBlank() else host.isNotBlank()) && token.isNotBlank() && pin.isNotBlank()
@@ -79,6 +81,7 @@ class Prefs(context: Context) {
         bluetooth = sp.getBoolean("bluetooth", false),
         btAddress = sp.getString("bt_address", "") ?: "",
         btName = sp.getString("bt_name", "") ?: "",
+        manualMac = sp.getString("manual_mac", "") ?: "",
     )
 
     fun save(s: Settings) = sp.edit {
@@ -98,5 +101,6 @@ class Prefs(context: Context) {
         putBoolean("bluetooth", s.bluetooth)
         putString("bt_address", s.btAddress)
         putString("bt_name", s.btName)
+        putString("manual_mac", s.manualMac)
     }
 }
