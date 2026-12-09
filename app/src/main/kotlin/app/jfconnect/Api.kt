@@ -10,6 +10,9 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+/** The server refused the menu (the admin has not allowed it for this phone). */
+class MenuOffException(message: String) : IllegalStateException(message)
+
 data class MenuCard(val name: String, val icon: String, val url: String)
 data class AppEntry(val name: String, val command: String, val icon: String)
 data class SteamGame(val name: String, val appId: String, val imageUrl: String?)
@@ -26,6 +29,18 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         if (url.startsWith("http://") || url.startsWith("https://")) url else settings().baseUrl + url
 
     fun appIconUrl(icon: String): String = settings().baseUrl + "/app_icon/" + android.net.Uri.encode(icon)
+
+    /**
+     * Asks the server whether this phone may use the menu, before any menu screen is opened.
+     * True when allowed, false when the server says the menu is off; other failures (offline,
+     * unpaired) are thrown as they are.
+     */
+    suspend fun menuAllowed(): Boolean = try {
+        call(Request.Builder().url(settings().baseUrl + "/api/menu").build())
+        true
+    } catch (e: MenuOffException) {
+        false
+    }
 
     suspend fun menu(): List<MenuCard> = getArray("/api/menu").map {
         MenuCard(it.getString("name"), it.getString("icon"), it.getString("url"))
@@ -97,6 +112,8 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         response.use { response ->
             val text = response.body?.string().orEmpty()
             when {
+                response.code == 403 && serverError(text)?.contains("menu access is off") == true ->
+                    throw MenuOffException("Menu access is off for this phone")
                 response.code == 401 -> throw IllegalStateException("Unauthorized: pair this phone again")
                 // the server explains itself ({"error": "..."}), e.g. why a monitor cannot be switched off
                 !response.isSuccessful -> throw IllegalStateException(serverError(text) ?: "Server answered ${response.code}")

@@ -31,7 +31,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -182,6 +184,7 @@ class MainActivity : ComponentActivity() {
 private fun Root(app: JfconnectApp) {
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
+    val menuScope = rememberCoroutineScope()
     val start = if (app.settings.value.configured) "remote" else "settings"
     val settings by app.settings.collectAsState()
     val backStack by nav.currentBackStackEntryAsState()
@@ -207,7 +210,18 @@ private fun Root(app: JfconnectApp) {
             composable("remote") {
                 RemoteScreen(
                     app,
-                    onMenu = { nav.navigate("menu") },
+                    onMenu = {
+                        // the menu (apps, commands, clipboard...) stays closed until the PC allows it
+                        // for this phone: a refusal shows a short message here instead of the screen
+                        menuScope.launch {
+                            try {
+                                if (app.api.menuAllowed()) nav.navigate("menu")
+                                else app.client.say("Menu is locked. Allow this phone on the PC (jfremote menu <device> on).")
+                            } catch (e: Exception) {
+                                app.client.say(e.message ?: "Could not check menu access")
+                            }
+                        }
+                    },
                     onWindows = { nav.navigate("windows") },
                     onSettings = { nav.navigate("settings") },
                 )

@@ -153,7 +153,7 @@ class RemoteClient(
 
     private fun inputAgeMs(eventMs: Long) = if (eventMs == 0L) 0L else (SystemClock.uptimeMillis() - eventMs).coerceAtLeast(0)
 
-    /** Milliseconds for a `ping` to reach jfremote's message loop and come back; null when no `pong` came within [timeoutMs]. */
+    /** Milliseconds for a `ping` to reach jfremote's message loop and come back, null when no `pong` came within [timeoutMs]. */
     suspend fun ping(timeoutMs: Long = 2000): Double? {
         val sentNs = System.nanoTime()
         val waiter = CompletableDeferred<Long>()
@@ -233,7 +233,7 @@ class RemoteClient(
         }
     }
 
-    /** Where the server thinks the pointer is; unless [quiet] also makes the server enlarge the cursor for a while. */
+    /** Where the server thinks the pointer is, unless [quiet] also makes the server enlarge the cursor for a while. */
     suspend fun cursorPosition(quiet: Boolean = false): Pair<Double, Double>? {
         val waiter = CompletableDeferred<Pair<Double, Double>?>()
         cursorWaiters.add(waiter)
@@ -247,7 +247,7 @@ class RemoteClient(
         }
     }
 
-    /** The text on the PC's clipboard ("" when empty); null when the PC did not answer or could not read it. */
+    /** The text on the PC's clipboard ("" when empty), null when the PC did not answer or could not read it. */
     suspend fun pcClipboard(): String? {
         val waiter = CompletableDeferred<String?>()
         clipboardWaiters.add(waiter)
@@ -349,7 +349,9 @@ class RemoteClient(
                 value.has("clipboard") -> clipboardWaiters.poll()?.complete(value.optString("clipboard"))
                 value.has("error") -> {
                     val error = value.optString("error")
-                    if (error.startsWith("Failed to read the clipboard")) clipboardWaiters.poll()?.complete(null)
+                    if (error.startsWith("Failed to read the clipboard") || error == "menu access is off for this device") {
+                        clipboardWaiters.poll()?.complete(null)
+                    }
                     if (error.startsWith("Failed to get cursor position")) cursorWaiters.poll()?.complete(null)
                     // an upload that someone is waiting for is answered there, not in a snackbar
                     val upload = error.startsWith("Failed to upload file") || error.startsWith("Invalid arguments for upload_file")
