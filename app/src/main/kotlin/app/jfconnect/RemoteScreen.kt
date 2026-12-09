@@ -74,8 +74,6 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
         onDispose { app.volumeKeysActive = false }
     }
 
-    // a window drag holds a modifier and the left button on the PC; the server lets go when the socket
-    // closes, and the app lets go as soon as the screen is left
     var dragging by remember { mutableStateOf(false) }
     fun setDragging(on: Boolean) {
         dragging = on
@@ -98,7 +96,6 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
     }
 
     val context = LocalContext.current
-    // the switch is a saved setting; the sensors only run while the screen is in the foreground
     var foreground by remember { mutableStateOf(true) }
     val airOn = settings.airEnabled && foreground
     val sensitivity by rememberUpdatedState(settings.airSensitivity)
@@ -107,7 +104,7 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
     DisposableEffect(airOn) {
         if (airOn) {
             if (air.start()) {
-                app.airActive = true // the air mouse reads the pointer position, which also enlarges the cursor
+                app.airActive = true
             } else {
                 app.setAirEnabled(false)
                 client.say("This phone has no gyroscope")
@@ -118,10 +115,9 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
             app.airActive = false
         }
     }
-    // the sensors would keep running with the screen off: stop them, the switch stays as it is
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         foreground = false
-        dragging = false // the socket closes with the app, the server drops the window
+        dragging = false
         app.dragging = false
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { foreground = true }
@@ -129,8 +125,6 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var typed by remember { mutableStateOf(TextFieldValue(SENTINEL, TextRange(1))) }
-    // the part of a still-composing text (voice typing shows interim words, swipe typing a word) that
-    // already went to the PC, so a later change only sends the difference
     var forwarded by remember { mutableStateOf("") }
 
     Box(Modifier.fillMaxSize()) {
@@ -140,7 +134,6 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
         ) {
             StatusRow(link, settings, onRetry = { client.start(settings) }, onSettings = onSettings)
 
-            // quick actions; the menu is the hero tile
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val tile = Modifier.weight(1f).height(68.dp)
                 ActionTile(
@@ -167,7 +160,6 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                 onTouch = { air.paused = it },
             )
 
-            // the two modes, side by side
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ToggleCard(
                     title = "Air mouse",
@@ -188,7 +180,6 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                 )
             }
 
-            // navigation: round pad on the left, page and history keys on the right
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -215,7 +206,7 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                 }
             }
 
-            // volume either side of the keyboard button; volume repeats while held
+            // --- bottom bar: Vol -, Voice, Keyboard, Vol + ---
             Row(
                 Modifier.fillMaxWidth().height(56.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -224,6 +215,10 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                 RepeatKey(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), onTick = { client.send("voldown") }) {
                     Text("Vol −", color = Gruv.Cream, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
+
+                // Voice button moved directly into the layout
+                VoiceInputButton(app = app, modifier = Modifier.width(76.dp).fillMaxHeight())
+
                 RemoteKey(
                     Modifier.width(76.dp).fillMaxHeight(),
                     shape = RoundedCornerShape(28.dp),
@@ -236,24 +231,20 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                 ) {
                     AssetIcon("app/keyboard.svg", Modifier.size(32.dp))
                 }
+
                 RepeatKey(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), onTick = { client.send("volup") }) {
                     Text("Vol +", color = Gruv.Cream, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        // invisible; only there so the soft keyboard has something to type into. It is a plain text field
-        // (not a password field: keyboards turn the microphone off for those), so voice typing works.
         BasicTextField(
             value = typed,
             onValueChange = { new ->
                 val wanted = new.text.replace(SENTINEL, "")
                 if (new.text.isEmpty() && forwarded.isEmpty()) {
-                    // the sentinel itself was deleted: a Backspace on an "empty" field
                     client.send("press_key", "KEY_BACKSPACE")
                 } else {
-                    // send only what changed since last time: voice typing rewrites its interim words
-                    // when the final text arrives, which then becomes backspaces plus the new text
                     var common = 0
                     val max = minOf(forwarded.length, wanted.length)
                     while (common < max && forwarded[common] == wanted[common]) common++
@@ -284,7 +275,6 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
     }
 }
 
-/** Letters and symbols with a key go as key presses; anything else (accents, emoji) is pasted by the server. */
 private fun typeText(client: RemoteClient, text: String) {
     if (text.isEmpty()) return
     if (Keys.canType(text)) {
@@ -313,7 +303,6 @@ private fun StatusRow(link: Link, settings: Settings, onRetry: () -> Unit, onSet
                 .padding(start = 14.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // a soft halo behind the dot
             Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(16.dp).clip(CircleShape).background(color.copy(alpha = 0.22f)))
                 Box(Modifier.size(8.dp).clip(CircleShape).background(color))

@@ -58,7 +58,7 @@ private const val LIVE_FPS = 4
 /** The widest picture asked for, in pixels: sharp on a phone, without sending more than it shows. */
 private const val MAX_THUMB_PX = 960
 
-/** The thumbnails are 16:10 boxes; the server fits each window picture inside the box asked for. */
+/** The thumbnails are 16:10 boxes, the server fits each window picture inside the box asked for. */
 private const val THUMB_ASPECT = 1.6f
 
 private val ThumbBackground = Color(0xFF1D2021)
@@ -70,7 +70,13 @@ private val FocusedBorder = Color(0xFF458588)
  * screen is open, and only for the cards that are on screen.
  */
 @Composable
-fun WindowsScreen(app: JfconnectApp, onBack: () -> Unit, onFocused: () -> Unit, onPlay: (Int) -> Unit) {
+fun WindowsScreen(
+    app: JfconnectApp,
+    onBack: () -> Unit,
+    onFocused: () -> Unit,
+    onPlay: (Int) -> Unit,
+    onView: (Int) -> Unit,
+) {
     val stream = app.windows
     val windows by stream.windows.collectAsState()
     val frames by stream.frames.collectAsState()
@@ -140,6 +146,7 @@ fun WindowsScreen(app: JfconnectApp, onBack: () -> Unit, onFocused: () -> Unit, 
                         }
                     },
                     onPlay = { onPlay(window.id) },
+                    onView = { onView(window.id) },
                 )
             }
         }
@@ -153,6 +160,7 @@ private fun WindowCard(
     iconUrl: String,
     onClick: () -> Unit,
     onPlay: () -> Unit,
+    onView: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Column(
@@ -213,6 +221,7 @@ private fun WindowCard(
                 }
             }
             if (!window.private) {
+                TextButton(onClick = onView) { Text("View") }
                 TextButton(onClick = onPlay) { Text("Play") }
             }
         }

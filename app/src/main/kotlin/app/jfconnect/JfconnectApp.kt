@@ -27,6 +27,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var client: RemoteClient
         private set
 
+    /** Tracks the outbound local IP, MAC address, and transport used to connect to the PC. */
+    lateinit var connectionTracker: ConnectionTracker
+        private set
+
     /** Carries the connection over Bluetooth when the settings say so. */
     lateinit var bridge: BluetoothBridge
         private set
@@ -65,17 +69,31 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         settings = MutableStateFlow(prefs.load())
         bridge = BluetoothBridge(this)
         useBridge(settings.value)
+        connectionTracker = ConnectionTracker({ settings.value }) {
+            if (::client.isInitialized) client.sendClientInfo()
+        }
 
         // the token only goes to the jfremote server, never to the image hosts the menu cards use
         plain = OkHttpClient.Builder().build()
         // the PC is reached over TLS pinned to the certificate from the pairing QR, nothing else is trusted
         http = pinnedClient(plain) { settings.value.pin }.newBuilder()
+            .eventListener(connectionTracker)
             .addInterceptor(Interceptor { chain ->
                 val s = settings.value
                 val request = chain.request()
                 val ours = request.url.host == s.serverHost && request.url.port == s.serverPort
-                if (ours && s.token.isNotBlank() && request.header("Authorization") == null) {
-                    chain.proceed(request.newBuilder().header("Authorization", "Bearer ${s.token}").build())
+                if (ours) {
+                    val info = connectionTracker.snapshot()
+                    val mode = if (::client.isInitialized) client.currentMode else "remote"
+                    val builder = request.newBuilder()
+                        .header("X-Client-Mode", mode)
+                        .header("X-Client-Transport", info.transport)
+                    if (info.clientIp.isNotEmpty()) builder.header("X-Client-IP", info.clientIp)
+                    if (!info.macAddress.isNullOrEmpty()) builder.header("X-Client-Mac", info.macAddress)
+                    if (s.token.isNotBlank() && request.header("Authorization") == null) {
+                        builder.header("Authorization", "Bearer ${s.token}")
+                    }
+                    chain.proceed(builder.build())
                 } else {
                     chain.proceed(request)
                 }
@@ -85,7 +103,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         // /api/steam asks the Steam store once per game, so it can take a while
         api = Api(http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()) { settings.value }
         val sockets = http.newBuilder().socketFactory(NoDelayFactory()).pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
-        client = RemoteClient(scope, sockets)
+        client = RemoteClient(scope, sockets, connectionTracker) { phoneName(this) }
         windows = WindowStream(scope, sockets) { settings.value }
         game = GameStream(scope, sockets) { settings.value }
         audio = AudioStream(scope, sockets) { settings.value }
@@ -109,6 +127,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         prefs.save(s)
         settings.value = s
         useBridge(s)
+        connectionTracker.refreshFromSettings()
         client.start(s)
     }
 

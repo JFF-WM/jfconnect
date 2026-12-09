@@ -28,6 +28,16 @@ import javax.net.ssl.X509TrustManager
  */
 data class Invite(val host: String, val port: Int, val fingerprint: String, val code: String, val btAddress: String = "")
 
+/** The name the phone gives itself (Settings > About phone > Device name, e.g. "POCO X5 Pro"); the model code when it has none. */
+fun phoneName(context: android.content.Context): String {
+    val named = try {
+        android.provider.Settings.Global.getString(context.contentResolver, "device_name")
+    } catch (e: Exception) {
+        null
+    }
+    return named?.trim().takeUnless { it.isNullOrEmpty() } ?: android.os.Build.MODEL
+}
+
 /** The token the PC gave this phone, and what it may do ("view" or "control"). */
 data class PairResult(val token: String, val permissions: String, val name: String)
 
@@ -85,14 +95,37 @@ class SplitCalls(
 }
 
 /** Trades the QR's one-time code for this phone's own token, over TLS pinned to the QR's fingerprint. */
-suspend fun pairWithServer(base: OkHttpClient, invite: Invite, deviceName: String, viaBluetooth: Boolean = false): PairResult =
+suspend fun pairWithServer(
+    base: OkHttpClient,
+    invite: Invite,
+    deviceName: String,
+    viaBluetooth: Boolean = false,
+    manualMac: String = "",
+    mode: String = "settings",
+): PairResult =
     withContext(Dispatchers.IO) {
         val client = pinnedClient(base) { invite.fingerprint }
         // over Bluetooth the request goes to the bridge (the caller pointed it at the PC), which carries it there
         val where = if (viaBluetooth) "127.0.0.1:${BluetoothBridge.localPort}" else "${invite.host}:${invite.port}"
-        val body = JSONObject().put("code", invite.code).put("name", deviceName).toString()
+        val info = ConnectionTracker.resolveBestSnapshot(viaBluetooth, manualMac)
+        val bodyJson = JSONObject()
+            .put("code", invite.code)
+            .put("name", deviceName)
+            .put("mode", mode)
+            .put("transport", info.transport)
+        if (info.clientIp.isNotEmpty()) bodyJson.put("client_ip", info.clientIp)
+        if (!info.macAddress.isNullOrEmpty()) bodyJson.put("mac", info.macAddress)
+        val body = bodyJson.toString()
             .toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url("https://$where/pair").post(body).build()
+        val request = Request.Builder().url("https://$where/pair")
+            .header("X-Client-Mode", mode)
+            .header("X-Client-Transport", info.transport)
+            .apply {
+                if (info.clientIp.isNotEmpty()) header("X-Client-IP", info.clientIp)
+                if (!info.macAddress.isNullOrEmpty()) header("X-Client-Mac", info.macAddress)
+            }
+            .post(body)
+            .build()
         val response = try {
             client.newCall(request).execute()
         } catch (e: java.io.IOException) {

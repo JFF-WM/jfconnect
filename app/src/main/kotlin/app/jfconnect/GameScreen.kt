@@ -45,6 +45,7 @@ import android.view.SurfaceView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -61,7 +62,10 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     val game by app.game.state.collectAsState()
     val muted by app.audio.muted.collectAsState()
     val audioError by app.audio.error.collectAsState()
+    val frames by app.windows.frames.collectAsState()
     var showControls by remember { mutableStateOf(true) }
+    // touching the picture drives the PC's pointer (like the touchpad); off, only the pad plays
+    var touchOn by remember { mutableStateOf(true) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
     // away stops the stream, and that must not bring the surface (and the 404) back.
     var fallback by remember { mutableStateOf(false) }
@@ -161,7 +165,6 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                 )
             }
         } else {
-            val frames by app.windows.frames.collectAsState()
             val link by app.windows.link.collectAsState()
             val error by app.windows.error.collectAsState()
             val frame = frames[windowId]
@@ -194,6 +197,18 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             }
         }
 
+        // Touch layer over the picture: drawn before the pad and the top bar, so those get their
+        // touches first and everything else on screen reaches the PC's pointer.
+        if (touchOn) {
+            // the picture is letterboxed inside the screen: the touch maps onto the picture, not the screen
+            val aspect = if (fallback) {
+                frames[windowId]?.let { it.width.toFloat() / it.height }
+            } else {
+                (game as? GameState.Playing)?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
+            }
+            WindowTouchLayer(app.client, windowId, aspect, Modifier.fillMaxSize())
+        }
+
         // Top-center floating bar: toggle on-screen controls or exit
         Row(
             modifier = Modifier
@@ -206,6 +221,9 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         ) {
             TextButton(onClick = { app.audio.setMuted(!muted) }) {
                 Text(if (muted) "Sound off" else "Sound on", color = if (audioError != null && !muted) MaterialTheme.colorScheme.error else Color.White)
+            }
+            TextButton(onClick = { touchOn = !touchOn }) {
+                Text(if (touchOn) "Touch on" else "Touch off", color = Color.White)
             }
             TextButton(onClick = { showControls = !showControls }) {
                 Text(if (showControls) "Hide Pad" else "Show Pad", color = Color.White)
@@ -326,4 +344,103 @@ private fun VirtualStick(modifier: Modifier = Modifier, onMove: (Int, Int) -> Un
         drawCircle(Color.White.copy(alpha = 0.18f), radius = radius, center = center)
         drawCircle(Color.White.copy(alpha = 0.45f), radius = radius * 0.42f, center = center + knob)
     }
+}
+
+
+private const val TOUCH_CLICK_MS = 200L
+private const val TOUCH_SCROLL_DP_PER_NOTCH = 10f
+private const val TOUCH_SEND_GAP_MS = 10L
+
+/** Touch maps onto the viewed window at the same spot (`window_pointer`); tap clicks, two fingers scroll, two-finger tap right-clicks. */
+@Composable
+private fun WindowTouchLayer(
+    client: RemoteClient,
+    windowId: Int,
+    pictureAspect: Float?,
+    modifier: Modifier = Modifier,
+) {
+    val cfg by client.serverConfig.collectAsState()
+    val scrollSteps by androidx.compose.runtime.rememberUpdatedState(cfg.scrollSteps)
+    val aspect by androidx.compose.runtime.rememberUpdatedState(pictureAspect)
+    val id by androidx.compose.runtime.rememberUpdatedState(windowId)
+    Box(
+        modifier.pointerInput(Unit) {
+            val density = this.density
+            val slop = viewConfiguration.touchSlop
+
+            /** The PC's pointer to where [at] is on the picture. */
+            fun point(at: Offset) {
+                var left = 0f
+                var top = 0f
+                var w = size.width.toFloat()
+                var h = size.height.toFloat()
+                val a = aspect
+                if (a != null && a > 0f && w > 0f && h > 0f) {
+                    if (w / h > a) {
+                        val pw = h * a
+                        left = (w - pw) / 2f
+                        w = pw
+                    } else {
+                        val ph = w / a
+                        top = (h - ph) / 2f
+                        h = ph
+                    }
+                }
+                if (w <= 0f || h <= 0f) return
+                val fx = ((at.x - left) / w).coerceIn(0f, 1f)
+                val fy = ((at.y - top) / h).coerceIn(0f, 1f)
+                client.send("window_pointer", id, fx.toDouble(), fy.toDouble())
+            }
+
+            awaitEachGesture {
+                val first = awaitFirstDown(requireUnconsumed = false)
+                val startTime = first.uptimeMillis
+                var endTime = startTime
+                var maxFingers = 1
+                var travelled = 0f
+                var scrollDp = 0f
+                var lastSend = startTime
+                var unsent: Offset? = null
+                point(first.position)
+                do {
+                    val event = awaitPointerEvent()
+                    val down = event.changes.filter { it.pressed }
+                    endTime = event.changes.maxOf { it.uptimeMillis }
+                    if (down.size > maxFingers) {
+                        maxFingers = down.size
+                        // the second finger puts the pointer where the pair is, so the wheel and a right click hit there
+                        if (down.size == 2) point(Offset(down.map { it.position.x }.average().toFloat(), down.map { it.position.y }.average().toFloat()))
+                    }
+                    if (down.size == 1 && maxFingers == 1) {
+                        val c = down[0]
+                        travelled += (c.position - c.previousPosition).getDistance()
+                        unsent = c.position
+                    } else if (down.size >= 2) {
+                        val dy = down.sumOf { (it.position.y - it.previousPosition.y).toDouble() }.toFloat() / down.size
+                        travelled += abs(dy)
+                        scrollDp += dy / density
+                    }
+                    if (endTime - lastSend >= TOUCH_SEND_GAP_MS) {
+                        unsent?.let { point(it) }
+                        unsent = null
+                        val perNotch = TOUCH_SCROLL_DP_PER_NOTCH / scrollSteps.coerceAtLeast(1)
+                        val notches = (scrollDp / perNotch).toInt()
+                        if (notches != 0) {
+                            client.send("scroll", if (notches < 0) "up" else "down", abs(notches))
+                            scrollDp -= notches * perNotch
+                        }
+                        lastSend = endTime
+                    }
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+
+                // the pointer ends where the finger left it
+                unsent?.let { point(it) }
+
+                val tap = endTime - startTime < TOUCH_CLICK_MS && travelled < slop
+                if (tap && maxFingers == 1) client.send("click_button", "BTN_LEFT", "full")
+                else if (tap && maxFingers == 2) client.send("click_button", "BTN_RIGHT", "full")
+            }
+        },
+    )
 }
