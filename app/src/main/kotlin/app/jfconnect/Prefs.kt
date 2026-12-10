@@ -11,6 +11,9 @@ val DRAG_MODIFIERS = listOf("super" to "Super", "alt" to "Alt", "ctrl" to "Ctrl"
 
 fun dragModifierLabel(id: String) = DRAG_MODIFIERS.firstOrNull { it.first == id }?.second ?: id
 
+/** What the camera sensitivity slider offers (mouse counts per pixel of finger travel). */
+val CAMERA_SENSITIVITY_RANGE = 0.5f..12f
+
 /** What the server accepts for the monitors' scale (jfremote's `set_output_scale`). */
 val OUTPUT_SCALE_RANGE = 0.5..4.0
 
@@ -28,6 +31,8 @@ data class Settings(
     val invertScroll: Boolean = false,
     val volumeKeys: Boolean = true,
     val airSensitivity: Int = 2500,
+    /** Gaming Mode camera: PC mouse counts per pixel the finger travels (touch layer, see GameScreen). */
+    val cameraSensitivity: Float = 3.5f,
     /** The air mouse switch on the remote screen: stays as the user left it until they switch it off. */
     val airEnabled: Boolean = false,
     /** Held together with the left button to drag a window (the compositor's "move window" key). */
@@ -75,6 +80,7 @@ class Prefs(context: Context) {
         invertScroll = sp.getBoolean("invert_scroll", false),
         volumeKeys = sp.getBoolean("volume_keys", true),
         airSensitivity = sp.getInt("air_sensitivity", 2500),
+        cameraSensitivity = sp.getFloat("camera_sensitivity", 3.5f).takeIf { it in CAMERA_SENSITIVITY_RANGE } ?: 3.5f,
         airEnabled = sp.getBoolean("air_enabled", false),
         dragModifier = (sp.getString("drag_modifier", null) ?: "super").takeIf { id -> DRAG_MODIFIERS.any { it.first == id } } ?: "super",
         uploadFolder = sp.getString("upload_folder", "") ?: "",
@@ -95,6 +101,7 @@ class Prefs(context: Context) {
         putBoolean("invert_scroll", s.invertScroll)
         putBoolean("volume_keys", s.volumeKeys)
         putInt("air_sensitivity", s.airSensitivity)
+        putFloat("camera_sensitivity", s.cameraSensitivity)
         putBoolean("air_enabled", s.airEnabled)
         putString("drag_modifier", s.dragModifier)
         putString("upload_folder", s.uploadFolder)
