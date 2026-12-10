@@ -35,8 +35,8 @@ data class WindowEntry(
 )
 
 /**
- * The /ws/windows websocket of the jfremote server: the window list and a live thumbnail of each
- * window on screen.
+ * The /ws/windows websocket of the jfremote server: the window list and a thumbnail of each
+ * window on screen, live or (with `once`) drawn a single time.
  *
  * The server only draws thumbnails while this socket is open, so [open] when the window screen
  * appears and [close] when it goes: nothing is asked of jff in between. Reconnects by itself
@@ -64,18 +64,22 @@ class WindowStream(
     private var socket: WebSocket? = null
     private var generation = 0
     private var wanted = false
-    private var params: Triple<Int, Int, Int>? = null
+    private data class Params(val w: Int, val h: Int, val fps: Int, val once: Boolean)
+
+    private var params: Params? = null
     private var visible: List<Int>? = null
     private var retry: Job? = null
     private var owner: Any? = null
 
     /**
      * Starts the stream: pictures that fit [boxW] x [boxH] pixels, at most [fps] a second for each
-     * window on screen. Does nothing when it already runs with the same numbers.
+     * window on screen, or with [once] a single picture of each (a live picture of every window
+     * is heavy for jff: use it only where the picture is what the user came for). Does nothing
+     * when it already runs with the same numbers.
      */
     @Synchronized
-    fun open(boxW: Int, boxH: Int, fps: Int, owner: Any? = null) {
-        val wantedParams = Triple(boxW, boxH, fps)
+    fun open(boxW: Int, boxH: Int, fps: Int, owner: Any? = null, once: Boolean = false) {
+        val wantedParams = Params(boxW, boxH, fps, once)
         this.owner = owner
         if (wanted && params == wantedParams && socket != null) return
         wanted = true
@@ -118,7 +122,7 @@ class WindowStream(
         socket?.cancel()
         socket = null
         val s = settings()
-        val (w, h, fps) = params ?: return
+        val (w, h, fps, once) = params ?: return
         if (!s.configured) {
             _link.value = Link.Disconnected
             return
@@ -126,7 +130,7 @@ class WindowStream(
         _link.value = Link.Connecting
         try {
             val request = Request.Builder()
-                .url(s.wsUrl("/ws/windows?w=$w&h=$h&fps=$fps"))
+                .url(s.wsUrl("/ws/windows?w=$w&h=$h&fps=$fps" + if (once) "&once=1" else ""))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -182,7 +186,7 @@ class WindowStream(
         val raw = bytes.toByteArray()
         if (raw.size <= 4) return
         val id = ((raw[0].toInt() and 0xff) shl 24) or ((raw[1].toInt() and 0xff) shl 16) or
-            ((raw[2].toInt() and 0xff) shl 8) or (raw[3].toInt() and 0xff)
+                ((raw[2].toInt() and 0xff) shl 8) or (raw[3].toInt() and 0xff)
         val bitmap = BitmapFactory.decodeByteArray(raw, 4, raw.size - 4) ?: return
         _frames.update { it + (id to bitmap.asImageBitmap()) }
     }

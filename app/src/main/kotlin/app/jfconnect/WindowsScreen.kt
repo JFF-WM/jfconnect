@@ -65,9 +65,10 @@ private val ThumbBackground = Color(0xFF1D2021)
 private val FocusedBorder = Color(0xFF458588)
 
 /**
- * Every window on the PC as a live thumbnail. Tap one to focus it (jff switches workspace if the
- * window is on another) and go back to the remote. The server only draws pictures while this
- * screen is open, and only for the cards that are on screen.
+ * Every window on the PC as a thumbnail, drawn once when its card first shows (not live: that is
+ * what view and play are for, and a live picture of every window slows jff down). Tap one to
+ * focus it (jff switches workspace if the window is on another) and go back to the remote. The
+ * server only draws pictures while this screen is open, and only for the cards that are on screen.
  */
 @Composable
 fun WindowsScreen(
@@ -94,12 +95,12 @@ fun WindowsScreen(
     val boxH = (boxW / THUMB_ASPECT).toInt()
 
     DisposableEffect(boxW) {
-        stream.open(boxW, boxH, LIVE_FPS, owner = "windows")
+        stream.open(boxW, boxH, LIVE_FPS, owner = "windows", once = true)
         onDispose { stream.close(owner = "windows") }
     }
     // the app drops the main socket when it goes to the background: the pictures stop with it
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stream.close(owner = "windows") }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { stream.open(boxW, boxH, LIVE_FPS, owner = "windows") }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { stream.open(boxW, boxH, LIVE_FPS, owner = "windows", once = true) }
 
     val grid = rememberLazyGridState()
     LaunchedEffect(grid) {
@@ -115,7 +116,7 @@ fun WindowsScreen(
         if (problem != null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(problem, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                TextButton(onClick = { stream.close(owner = "windows"); stream.open(boxW, boxH, LIVE_FPS, owner = "windows") }) { Text("Retry") }
+                TextButton(onClick = { stream.close(owner = "windows"); stream.open(boxW, boxH, LIVE_FPS, owner = "windows", once = true) }) { Text("Retry") }
             }
         } else if (link != Link.Connected) {
             Text("Connecting…", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
