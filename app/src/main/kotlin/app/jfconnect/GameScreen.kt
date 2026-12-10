@@ -66,6 +66,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     var showControls by remember { mutableStateOf(true) }
     // touching the picture drives the PC's pointer (like the touchpad); off, only the pad plays
     var touchOn by remember { mutableStateOf(true) }
+    // the top bar folded into a handle in the corner
+    var barHidden by remember { mutableStateOf(false) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
     // away stops the stream, and that must not bring the surface (and the 404) back.
     var fallback by remember { mutableStateOf(false) }
@@ -210,14 +212,9 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         }
 
         // Top-center floating bar: toggle on-screen controls or exit
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.Black.copy(alpha = 0.55f))
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        CollapsibleOverlayBar(
+            collapsed = barHidden,
+            onCollapsedChange = { barHidden = it },
         ) {
             TextButton(onClick = { app.audio.setMuted(!muted) }) {
                 Text(if (muted) "Sound off" else "Sound on", color = if (audioError != null && !muted) MaterialTheme.colorScheme.error else Color.White)
@@ -256,7 +253,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                 label = "R1",
                 button = "BTN_TR",
                 client = app.client,
-                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp).size(64.dp, 40.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(start = 16.dp, end = 16.dp, top = OVERLAY_HANDLE_CLEARANCE, bottom = 16.dp).size(64.dp, 40.dp),
             )
 
             // Start / Select
