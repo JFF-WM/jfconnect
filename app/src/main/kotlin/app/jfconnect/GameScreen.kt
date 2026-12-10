@@ -64,8 +64,9 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     val audioError by app.audio.error.collectAsState()
     val frames by app.windows.frames.collectAsState()
     var showControls by remember { mutableStateOf(true) }
-    // touching the picture drives the PC's pointer (like the touchpad); off, only the pad plays
-    var touchOn by remember { mutableStateOf(true) }
+    // what touching the picture does: turn the camera (relative mouse motion, what a game that locks
+    // the pointer understands), put the PC's pointer where the finger is (menus), or nothing
+    var touchMode by remember { mutableStateOf(TouchMode.Camera) }
     // the top bar folded into a handle in the corner
     var barHidden by remember { mutableStateOf(false) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
@@ -201,7 +202,10 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
 
         // Touch layer over the picture: drawn before the pad and the top bar, so those get their
         // touches first and everything else on screen reaches the PC's pointer.
-        if (touchOn) {
+        if (touchMode == TouchMode.Camera) {
+            val settings by app.settings.collectAsState()
+            CameraTouchLayer(app.client, settings.cameraSensitivity, Modifier.fillMaxSize())
+        } else if (touchMode == TouchMode.Pointer) {
             // the picture is letterboxed inside the screen: the touch maps onto the picture, not the screen
             val aspect = if (fallback) {
                 frames[windowId]?.let { it.width.toFloat() / it.height }
@@ -219,8 +223,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             TextButton(onClick = { app.audio.setMuted(!muted) }) {
                 Text(if (muted) "Sound off" else "Sound on", color = if (audioError != null && !muted) MaterialTheme.colorScheme.error else Color.White)
             }
-            TextButton(onClick = { touchOn = !touchOn }) {
-                Text(if (touchOn) "Touch on" else "Touch off", color = Color.White)
+            TextButton(onClick = { touchMode = touchMode.next() }) {
+                Text(touchMode.label, color = Color.White)
             }
             TextButton(onClick = { showControls = !showControls }) {
                 Text(if (showControls) "Hide Pad" else "Show Pad", color = Color.White)
@@ -343,6 +347,81 @@ private fun VirtualStick(modifier: Modifier = Modifier, onMove: (Int, Int) -> Un
     }
 }
 
+
+private enum class TouchMode(val label: String) {
+    Camera("Touch: camera"),
+    Pointer("Touch: pointer"),
+    Off("Touch: off");
+
+    fun next() = values()[(ordinal + 1) % values().size]
+}
+
+private const val LOOK_SEND_GAP_MS = 8L
+
+/**
+ * Camera: dragging a finger turns the view like a mouse would (`mouse_rel`, relative motion), and a
+ * tap is a left click, two fingers tapped a right click (aim). The pointer is never put anywhere,
+ * so a game that locks it does not see jumps.
+ */
+@Composable
+private fun CameraTouchLayer(client: RemoteClient, sensitivity: Float, modifier: Modifier = Modifier) {
+    // read when the finger moves, so the setting applies without restarting the gesture
+    val sens by androidx.compose.runtime.rememberUpdatedState(sensitivity)
+    Box(
+        modifier.pointerInput(Unit) {
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val first = awaitFirstDown(requireUnconsumed = false)
+                val startTime = first.uptimeMillis
+                var endTime = startTime
+                var maxFingers = 1
+                var travelled = 0f
+                var accX = 0f
+                var accY = 0f
+                var lastSend = startTime
+                do {
+                    val event = awaitPointerEvent()
+                    val down = event.changes.filter { it.pressed }
+                    endTime = event.changes.maxOf { it.uptimeMillis }
+                    if (down.size > maxFingers) maxFingers = down.size
+                    if (down.size == 1 && maxFingers == 1) {
+                        // the first finger turns the view; a second finger would be a click, not a turn
+                        val c = down[0]
+                        val d = c.position - c.previousPosition
+                        travelled += d.getDistance()
+                        accX += d.x * sens
+                        accY += d.y * sens
+                    } else {
+                        travelled += (down.firstOrNull()?.let { (it.position - it.previousPosition).getDistance() } ?: 0f)
+                    }
+                    if (endTime - lastSend >= LOOK_SEND_GAP_MS) {
+                        val dx = accX.toInt()
+                        val dy = accY.toInt()
+                        if (dx != 0 || dy != 0) {
+                            accX -= dx
+                            accY -= dy
+                            client.send("mouse_rel", dx, dy)
+                        }
+                        lastSend = endTime
+                    }
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+
+                val dx = accX.toInt()
+                val dy = accY.toInt()
+                if (dx != 0 || dy != 0) client.send("mouse_rel", dx, dy)
+
+                val tap = endTime - startTime < TOUCH_CLICK_MS && travelled < slop
+                if (tap) {
+                    val button = if (maxFingers >= 2) "BTN_RIGHT" else "BTN_LEFT"
+                    // a real mouse button (uinput), not jff's click: it must reach a game that locks the pointer
+                    client.send("click_button", button, "press")
+                    client.send("click_button", button, "release")
+                }
+            }
+        },
+    )
+}
 
 private const val TOUCH_CLICK_MS = 200L
 private const val TOUCH_SCROLL_DP_PER_NOTCH = 10f

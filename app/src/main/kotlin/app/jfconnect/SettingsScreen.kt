@@ -136,6 +136,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var invert by remember { mutableStateOf(saved.invertScroll) }
     var volume by remember { mutableStateOf(saved.volumeKeys) }
     var air by remember { mutableStateOf(saved.airSensitivity.toFloat()) }
+    var camera by remember { mutableStateOf(saved.cameraSensitivity) }
     var dragModifier by remember { mutableStateOf(saved.dragModifier) }
     var uploadFolder by remember { mutableStateOf(saved.uploadFolder) }
     var scaleOn by remember { mutableStateOf(saved.outputScale > 0) }
@@ -178,18 +179,18 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             if (bluetooth) {
                 Text(
                     "Pair the PC with this phone in Android's Bluetooth settings first, then pick it here. " +
-                        "jfremote needs bluetooth = true in its ini. Slower than Wi-Fi: window thumbnails and file sends take longer. " +
-                        "Android asks for the \"Nearby devices\" permission: jfconnect only uses it to connect to the PC you pick, it does not scan.",
+                            "jfremote needs bluetooth = true in its ini. Slower than Wi-Fi: window thumbnails and file sends take longer. " +
+                            "Android asks for the \"Nearby devices\" permission: jfconnect only uses it to connect to the PC you pick, it does not scan.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (!btAllowed) {
                     Text(
                         if (btDenied) {
                             "Android did not allow \"Nearby devices\", and Bluetooth cannot work without it. " +
-                                "Open the app settings > Permissions > Nearby devices > Allow, come back and tap Allow again."
+                                    "Open the app settings > Permissions > Nearby devices > Allow, come back and tap Allow again."
                         } else {
                             "jfconnect needs the \"Nearby devices\" permission to use Bluetooth: tap Allow and answer Android's question. " +
-                                "If none appears, Android has stopped asking: use the app settings."
+                                    "If none appears, Android has stopped asking: use the app settings."
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -303,6 +304,8 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             }
             Text("Air mouse sensitivity: ${air.toInt()} px per radian")
             Slider(value = air, onValueChange = { air = it }, valueRange = 500f..8000f)
+            Text("Gaming Mode camera sensitivity: ${"%.1f".format(camera)}x")
+            Slider(value = camera, onValueChange = { camera = it }, valueRange = CAMERA_SENSITIVITY_RANGE)
             Text("Key held to drag windows (with the left button)")
             DRAG_MODIFIERS.forEach { (id, label) ->
                 Row(
@@ -328,8 +331,8 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             }
             Text(
                 "Everything on the PC is drawn at this scale while the app is open and connected. " +
-                    "The PC puts the monitors back when you close the app or the connection is lost. " +
-                    "Needs a jff with the output-scale command.",
+                        "The PC puts the monitors back when you close the app or the connection is lost. " +
+                        "Needs a jff with the output-scale command.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -347,7 +350,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             }
             Text(
                 "The PC's cursor grows to this size while you move the pointer and goes back to normal when it rests. " +
-                    "Off: the size set on the PC (temporary_cursor_size).",
+                        "Off: the size set on the PC (temporary_cursor_size).",
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -356,16 +359,16 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             }
             Text(
                 "Bars, docks and launchers on the PC are hidden and the windows use their room while " +
-                    "the app is open and connected. The PC brings them back when you close the app or " +
-                    "the connection is lost. Needs a jff with the layer-all command.",
+                        "the app is open and connected. The PC brings them back when you close the app or " +
+                        "the connection is lost. Needs a jff with the layer-all command.",
                 style = MaterialTheme.typography.bodySmall,
             )
             val autoRules by app.autoPlay.rules.collectAsState()
             Text("Auto-play windows", style = MaterialTheme.typography.titleMedium)
             Text(
                 "A window marked Auto on the Windows screen opens in Gaming Mode by itself when it starts " +
-                    "on the PC, while this app is open. Windows already open when the app starts are left alone. " +
-                    "Removing one takes effect at once.",
+                        "on the PC, while this app is open. Windows already open when the app starts are left alone. " +
+                        "Removing one takes effect at once.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (autoRules.isEmpty()) {
@@ -419,6 +422,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                                 invertScroll = invert,
                                 volumeKeys = volume,
                                 airSensitivity = air.toInt(),
+                                cameraSensitivity = camera,
                                 dragModifier = dragModifier,
                                 uploadFolder = uploadFolder.trim(),
                                 outputScale = if (scaleOn) outputScale.toDouble() else 0.0,
