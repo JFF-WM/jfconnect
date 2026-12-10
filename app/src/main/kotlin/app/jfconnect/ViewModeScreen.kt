@@ -158,6 +158,8 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     var keyboardOn by remember { mutableStateOf(false) }
     // every touch draws at once, whatever it looks like (see PointerLayer)
     var penMode by remember { mutableStateOf(false) }
+    // the top bar folded into a handle in the corner
+    var barHidden by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val ime = LocalSoftwareKeyboardController.current
@@ -300,13 +302,9 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
         )
 
-        Row(
-            Modifier.align(Alignment.TopCenter)
-                .padding(top = 8.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.Black.copy(alpha = 0.55f))
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        CollapsibleOverlayBar(
+            collapsed = barHidden,
+            onCollapsedChange = { barHidden = it },
         ) {
             if (penMode) {
                 // pen mode swaps the whole bar for the drawing keys

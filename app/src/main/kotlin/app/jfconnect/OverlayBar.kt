@@ -1,0 +1,67 @@
+package app.jfconnect
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+/** Size of the collapsed handle plus its margin: other overlays keep clear of this corner strip. */
+val OVERLAY_HANDLE_CLEARANCE = 44.dp
+
+/**
+ * The floating bar of view mode and play mode. "Hide" folds it into a small round handle in the
+ * top-right corner; tapping the handle brings the bar back. Drawn over the picture, so the whole
+ * screen is the PC's window while it is folded.
+ */
+@Composable
+fun BoxScope.CollapsibleOverlayBar(
+    collapsed: Boolean,
+    onCollapsedChange: (Boolean) -> Unit,
+    content: @Composable RowScope.() -> Unit,
+) {
+    if (collapsed) {
+        Text(
+            text = "☰",
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp)
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable { onCollapsedChange(false) }
+                .padding(top = 5.dp),
+        )
+    } else {
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            content()
+            TextButton(onClick = { onCollapsedChange(true) }) {
+                Text("Hide", color = Color.White.copy(alpha = 0.7f))
+            }
+        }
+    }
+}
