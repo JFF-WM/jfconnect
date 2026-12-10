@@ -29,7 +29,8 @@ import java.util.concurrent.TimeUnit
  * The PCM goes through a short queue to one thread that writes it to a low-latency [AudioTrack].
  * When the network stalls and then delivers everything at once, the oldest sound is dropped
  * instead of being played late: the sound stays within about [MAX_QUEUED] chunks of the picture.
- * A silent window sends nothing, and the track just plays silence until the next chunk.
+ * A silent window sends nothing: when the track has run dry, the next sound waits for a short
+ * prebuffer ([PREBUFFER_MS]) before it plays again.
  */
 class AudioStream(
     private val scope: CoroutineScope,
@@ -166,10 +167,49 @@ class AudioStream(
         }
         player = Thread({
             try {
-                track.play()
+                val frameBytes = channels * 2
+                val capacity = track.bufferSizeInFrames * frameBytes
+                var playing = false
+                var dryAt = 0L // when the sound written so far runs out (System.nanoTime)
                 while (!Thread.currentThread().isInterrupted) {
-                    val chunk = queue.poll(250, TimeUnit.MILLISECONDS) ?: continue
-                    track.write(chunk, 0, chunk.size) // blocks while the track's buffer is full
+                    val first = queue.poll(250, TimeUnit.MILLISECONDS) ?: continue
+                    if (playing && System.nanoTime() > dryAt) {
+                        // the track ran dry (the window was silent, or the network stalled):
+                        // start again with a cushion instead of a click
+                        track.pause()
+                        track.flush()
+                        playing = false
+                    }
+                    if (!playing) {
+                        val wanted = bytesPerMs * PREBUFFER_MS
+                        val deadline = System.nanoTime() + PREBUFFER_MS * 1_000_000L
+                        val parts = arrayListOf(first)
+                        var held = first.size
+                        while (held < wanted) {
+                            val left = deadline - System.nanoTime()
+                            if (left <= 0) break
+                            val next = queue.poll(left, TimeUnit.NANOSECONDS) ?: break
+                            parts.add(next)
+                            held += next.size
+                        }
+                        var written = 0
+                        for (part in parts) {
+                            // a write blocks while the buffer is full, and nothing drains it before play()
+                            if (!playing && written + part.size > capacity) {
+                                track.play()
+                                playing = true
+                            }
+                            track.write(part, 0, part.size)
+                            written += part.size
+                        }
+                        if (!playing) track.play()
+                        playing = true
+                        dryAt = System.nanoTime() + held / bytesPerMs * 1_000_000L
+                    } else {
+                        val now = System.nanoTime()
+                        track.write(first, 0, first.size) // blocks while the track's buffer is full
+                        dryAt = maxOf(dryAt, now) + first.size / bytesPerMs * 1_000_000L
+                    }
                 }
             } catch (_: InterruptedException) {
                 // stopPlayer: that is how this thread ends
@@ -255,5 +295,8 @@ class AudioStream(
 
         /** What the track holds before it runs dry: small, for the sound to stay with the picture. */
         const val TRACK_BUFFER_MS = 80
+
+        /** What is collected before the track (re)starts playing, so that network jitter does not run it dry. */
+        const val PREBUFFER_MS = 30
     }
 }
