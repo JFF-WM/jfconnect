@@ -21,6 +21,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -359,6 +360,28 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                     "the connection is lost. Needs a jff with the layer-all command.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            val autoRules by app.autoPlay.rules.collectAsState()
+            Text("Auto-play windows", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "A window marked Auto on the Windows screen opens in Gaming Mode by itself when it starts " +
+                    "on the PC, while this app is open. Windows already open when the app starts are left alone. " +
+                    "Removing one takes effect at once.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (autoRules.isEmpty()) {
+                Text("None yet: tap Auto on a window's card.", style = MaterialTheme.typography.bodySmall)
+            }
+            autoRules.forEach { rule ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(rule.title.ifBlank { rule.appId }, maxLines = 1)
+                        if (rule.title.isNotBlank() && rule.appId.isNotBlank()) {
+                            Text(rule.appId, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        }
+                    }
+                    TextButton(onClick = { app.autoPlay.removeRule(rule) }) { Text("Remove") }
+                }
+            }
             OutlinedTextField(
                 value = uploadFolder,
                 onValueChange = { uploadFolder = it },

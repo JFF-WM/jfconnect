@@ -82,6 +82,7 @@ fun WindowsScreen(
     val frames by stream.frames.collectAsState()
     val link by stream.link.collectAsState()
     val error by stream.error.collectAsState()
+    val autoRules by app.autoPlay.rules.collectAsState()
     val scope = rememberCoroutineScope()
 
     // ask for pictures as big as a card is wide, in pixels: nothing is wasted and nothing is blurry
@@ -147,6 +148,18 @@ fun WindowsScreen(
                     },
                     onPlay = { onPlay(window.id) },
                     onView = { onView(window.id) },
+                    autoOn = autoRules.any { it.matches(window) },
+                    onAuto = {
+                        val name = window.title.ifBlank { window.appId }
+                        if (autoRules.any { it.matches(window) }) {
+                            app.autoPlay.remove(window)
+                            app.client.say("Auto-play off: $name")
+                        } else if (app.autoPlay.add(window)) {
+                            app.client.say("Auto-play on: $name opens in Gaming Mode when it starts")
+                        } else {
+                            app.client.say("This window has no app id or title to recognise it by")
+                        }
+                    },
                 )
             }
         }
@@ -161,6 +174,8 @@ private fun WindowCard(
     onClick: () -> Unit,
     onPlay: () -> Unit,
     onView: () -> Unit,
+    autoOn: Boolean,
+    onAuto: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Column(
@@ -223,6 +238,14 @@ private fun WindowCard(
             if (!window.private) {
                 TextButton(onClick = onView) { Text("View") }
                 TextButton(onClick = onPlay) { Text("Play") }
+                TextButton(
+                    onClick = onAuto,
+                    modifier = if (autoOn) {
+                        Modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                    } else {
+                        Modifier
+                    },
+                ) { Text("Auto") }
             }
         }
     }
