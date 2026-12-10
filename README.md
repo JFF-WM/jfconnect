@@ -119,6 +119,15 @@ fps, about 10 Mbit/s: `GAME_*` in `GameScreen.kt`). The on-screen pad and any ga
 phone go to the PC as a virtual gamepad. Touching the picture touches the window on the PC at the same spot (`window_pointer`): the pointer follows the finger, a short tap clicks there, two fingers scroll, a short two-finger tap right-clicks (the *Touch on/off* button in the top bar switches this). With a jfremote that does not have `/ws/game` yet, the window
 is shown as the slower JPEG pictures of the windows screen.
 
+**Auto-play.** *Auto* on a window card remembers the window (its app id and title, and the id it has
+now), and from then on a window like it opens in Gaming Mode by itself the moment it starts on the PC,
+while the app is open. Windows that are already open when the app starts, or when *Auto* is first
+switched on, are left alone, and each window opens Gaming Mode once: leaving it does not bring you back.
+Nothing happens while Gaming Mode or View mode is already open. The app watches the window list over a
+socket of its own, without pictures, only while it is on screen and at least one window is marked.
+Marked windows are listed (and can be removed) in Settings → *Auto-play windows*. A window whose title
+keeps changing is only recognised while its app id and title still match what was saved.
+
 ## Dragging windows
 
 The remote screen has a **Drag a window** switch. Switched on, the PC gets the modifier key and the

@@ -87,10 +87,12 @@ class MainActivity : ComponentActivity() {
             askBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
         }
         app.client.start(s)
+        app.autoPlay.setForeground(true)
     }
 
     override fun onStop() {
         super.onStop()
+        app.autoPlay.setForeground(false)
         app.client.stop()
     }
 
@@ -209,6 +211,15 @@ private fun Root(app: JfconnectApp) {
 
     LaunchedEffect(Unit) {
         app.client.events.collectLatest { snackbar.showSnackbar(it) }
+    }
+
+    // a window marked "Auto" appeared on the PC: go straight to Gaming Mode, unless one is already open
+    LaunchedEffect(Unit) {
+        app.autoPlay.launches.collect { id ->
+            val route = nav.currentDestination?.route.orEmpty()
+            if (route.startsWith("game/") || route.startsWith("view/")) return@collect
+            nav.navigate("game/$id")
+        }
     }
 
     Scaffold(

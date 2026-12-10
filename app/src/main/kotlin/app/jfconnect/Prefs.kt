@@ -2,6 +2,9 @@ package app.jfconnect
 
 import android.content.Context
 import androidx.core.content.edit
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 /** The keys that can be held while dragging a window: (id the server knows, name shown). */
 val DRAG_MODIFIERS = listOf("super" to "Super", "alt" to "Alt", "ctrl" to "Ctrl", "shift" to "Shift")
@@ -102,5 +105,40 @@ class Prefs(context: Context) {
         putString("bt_address", s.btAddress)
         putString("bt_name", s.btName)
         putString("manual_mac", s.manualMac)
+    }
+
+    /** The windows to open in Gaming Mode by themselves (see [AutoPlay]). */
+    fun loadAutoPlay(): List<AutoPlayRule> {
+        val text = sp.getString("auto_play", null) ?: return emptyList()
+        return try {
+            val array = JSONArray(text)
+            List(array.length()) { i ->
+                val o = array.getJSONObject(i)
+                AutoPlayRule(
+                    appId = o.optString("app_id"),
+                    title = o.optString("title"),
+                    windowId = o.optInt("window_id", -1),
+                    output = if (o.isNull("output")) null else o.optString("output"),
+                    savedAt = o.optLong("saved_at"),
+                )
+            }
+        } catch (e: JSONException) {
+            emptyList()
+        }
+    }
+
+    fun saveAutoPlay(rules: List<AutoPlayRule>) = sp.edit {
+        val array = JSONArray()
+        rules.forEach {
+            array.put(
+                JSONObject()
+                    .put("app_id", it.appId)
+                    .put("title", it.title)
+                    .put("window_id", it.windowId)
+                    .put("output", it.output ?: JSONObject.NULL)
+                    .put("saved_at", it.savedAt),
+            )
+        }
+        putString("auto_play", array.toString())
     }
 }

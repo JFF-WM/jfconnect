@@ -39,6 +39,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var windows: WindowStream
         private set
 
+    /** Opens Gaming Mode by itself for the windows the user marked "Auto". */
+    lateinit var autoPlay: AutoPlay
+        private set
+
     /** Gaming Mode's picture: one window as H.264, decoded onto a surface. */
     lateinit var game: GameStream
         private set
@@ -105,6 +109,8 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         val sockets = http.newBuilder().socketFactory(NoDelayFactory()).pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
         client = RemoteClient(scope, sockets, connectionTracker) { phoneName(this) }
         windows = WindowStream(scope, sockets) { settings.value }
+        // its own socket: the windows screen opens and closes `windows` at will
+        autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)
         game = GameStream(scope, sockets) { settings.value }
         audio = AudioStream(scope, sockets) { settings.value }
 
