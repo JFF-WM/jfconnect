@@ -93,6 +93,9 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             app.game.stop()
             app.audio.stop()
             app.client.send("gamepad_reset")
+            // the game stops using the CPU, GPU and sound while nobody plays it. Playing it again
+            // thaws it: the `focus` below makes jff thaw a frozen window first.
+            if (app.settings.value.freezeOnLeave) app.client.send("window_freeze", windowId, true)
             activity?.requestedOrientation = prevOrientation
             activity?.window?.let { win ->
                 WindowCompat.getInsetsController(win, view).show(WindowInsetsCompat.Type.systemBars())
@@ -385,7 +388,7 @@ private fun CameraTouchLayer(client: RemoteClient, sensitivity: Float, modifier:
                     endTime = event.changes.maxOf { it.uptimeMillis }
                     if (down.size > maxFingers) maxFingers = down.size
                     if (down.size == 1 && maxFingers == 1) {
-                        // the first finger turns the view; a second finger would be a click, not a turn
+                        // the first finger turns the view, a second finger would be a click, not a turn
                         val c = down[0]
                         val d = c.position - c.previousPosition
                         travelled += d.getDistance()
@@ -427,7 +430,7 @@ private const val TOUCH_CLICK_MS = 200L
 private const val TOUCH_SCROLL_DP_PER_NOTCH = 10f
 private const val TOUCH_SEND_GAP_MS = 10L
 
-/** Touch maps onto the viewed window at the same spot (`window_pointer`); tap clicks, two fingers scroll, two-finger tap right-clicks. */
+/** Touch maps onto the viewed window at the same spot (`window_pointer`), tap clicks, two fingers scroll, two-finger tap right-clicks. */
 @Composable
 private fun WindowTouchLayer(
     client: RemoteClient,

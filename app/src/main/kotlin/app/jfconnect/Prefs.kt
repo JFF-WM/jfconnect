@@ -33,6 +33,8 @@ data class Settings(
     val airSensitivity: Int = 2500,
     /** Gaming Mode camera: PC mouse counts per pixel the finger travels (touch layer, see GameScreen). */
     val cameraSensitivity: Float = 3.5f,
+    /** Freeze the game (the PC's `toggle-freeze`) when Gaming Mode is left, playing it again thaws it. */
+    val freezeOnLeave: Boolean = true,
     /** The air mouse switch on the remote screen: stays as the user left it until they switch it off. */
     val airEnabled: Boolean = false,
     /** Held together with the left button to drag a window (the compositor's "move window" key). */
@@ -81,6 +83,7 @@ class Prefs(context: Context) {
         volumeKeys = sp.getBoolean("volume_keys", true),
         airSensitivity = sp.getInt("air_sensitivity", 2500),
         cameraSensitivity = sp.getFloat("camera_sensitivity", 3.5f).takeIf { it in CAMERA_SENSITIVITY_RANGE } ?: 3.5f,
+        freezeOnLeave = sp.getBoolean("freeze_on_leave", true),
         airEnabled = sp.getBoolean("air_enabled", false),
         dragModifier = (sp.getString("drag_modifier", null) ?: "super").takeIf { id -> DRAG_MODIFIERS.any { it.first == id } } ?: "super",
         uploadFolder = sp.getString("upload_folder", "") ?: "",
@@ -102,6 +105,7 @@ class Prefs(context: Context) {
         putBoolean("volume_keys", s.volumeKeys)
         putInt("air_sensitivity", s.airSensitivity)
         putFloat("camera_sensitivity", s.cameraSensitivity)
+        putBoolean("freeze_on_leave", s.freezeOnLeave)
         putBoolean("air_enabled", s.airEnabled)
         putString("drag_modifier", s.dragModifier)
         putString("upload_folder", s.uploadFolder)

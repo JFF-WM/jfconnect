@@ -140,8 +140,16 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     private fun useBridge(s: Settings) = bridge.use(if (s.bluetooth) s.btAddress else null)
 
     // the PC's own icons go through the pinned client, menu and Steam pictures through the normal one
+    // image hosts such as Wikimedia refuse OkHttp's default User-Agent with a 403, so the menu icons
+    // (and Steam pictures) are asked for with a descriptive one
+    private fun imageHostClient(): OkHttpClient = plain.newBuilder()
+        .addInterceptor(Interceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("User-Agent", "jfconnect/1.0 (Android)").build())
+        })
+        .build()
+
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .callFactory(SplitCalls(http, plain) { url -> settings.value.let { url.host == it.serverHost && url.port == it.serverPort } })
+        .callFactory(SplitCalls(http, imageHostClient()) { url -> settings.value.let { url.host == it.serverHost && url.port == it.serverPort } })
         .components { add(SvgDecoder.Factory()) }
         .crossfade(true)
         .build()
