@@ -68,6 +68,47 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
     val client = app.client
     val settings by app.settings.collectAsState()
     val link by client.link.collectAsState()
+    val mirrorState by app.mirror.state.collectAsState()
+    val castContext = LocalContext.current
+    // the user's consent to capture the whole screen, asked every time; then the service takes over
+    val captureLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            MirrorService.start(castContext, result.resultCode, data)
+        }
+    }
+    fun askCapture() {
+        val manager = castContext.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE)
+            as android.media.projection.MediaProjectionManager
+        // Android 14+: the entire screen only, no single app
+        val intent = if (android.os.Build.VERSION.SDK_INT >= 34) {
+            manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+        captureLauncher.launch(intent)
+    }
+    // The phone's sound needs RECORD_AUDIO (Android 10+); without it the cast runs, silently
+    val audioLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { askCapture() }
+    fun askCaptureWithSound() {
+        if (android.os.Build.VERSION.SDK_INT >= 29 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                castContext, android.Manifest.permission.RECORD_AUDIO,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            audioLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        } else {
+            askCapture()
+        }
+    }
+    // Android 13+: the notification (with its Stop button) needs a permission; the cast runs without it
+    val notificationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { askCaptureWithSound() }
 
     DisposableEffect(Unit) {
         app.volumeKeysActive = true
@@ -179,6 +220,33 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                     modifier = Modifier.weight(1f),
                 )
             }
+
+            ToggleCard(
+                title = "Cast screen",
+                caption = when (val m = mirrorState) {
+                    MirrorState.Idle -> "Show the phone on the PC"
+                    MirrorState.Starting -> "Starting..."
+                    is MirrorState.Live -> "On the PC, ${m.width}x${m.height}"
+                    is MirrorState.Failed -> m.reason
+                },
+                icon = "app/windows.svg",
+                checked = mirrorState is MirrorState.Starting || mirrorState is MirrorState.Live,
+                enabled = link == Link.Connected && !settings.bluetooth,
+                onChange = { on ->
+                    if (!on) {
+                        app.mirror.stop()
+                    } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            castContext, android.Manifest.permission.POST_NOTIFICATIONS,
+                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        askCaptureWithSound()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             Row(
                 Modifier.fillMaxWidth(),
