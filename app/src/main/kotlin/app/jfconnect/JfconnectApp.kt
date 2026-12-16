@@ -51,6 +51,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var audio: AudioStream
         private set
 
+    /** Casts the phone's screen to the PC as a window (see ScreenMirror). */
+    lateinit var mirror: ScreenMirror
+        private set
+
     /** True while the remote screen is showing: the phone's volume keys then control the PC. */
     @Volatile
     var volumeKeysActive = false
@@ -113,6 +117,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)
         game = GameStream(scope, sockets) { settings.value }
         audio = AudioStream(scope, sockets) { settings.value }
+        mirror = ScreenMirror(this, sockets) { settings.value }
 
         // Wi-Fi power save off while the PC is connected (pointer lag experiment, see LowLatency.kt)
         val wifi = WifiLatencyLock(this)
