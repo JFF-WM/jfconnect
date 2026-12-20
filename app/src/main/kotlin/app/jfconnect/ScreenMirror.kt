@@ -314,24 +314,65 @@ class ScreenMirror(
 
     // ---- size, rotation ---------------------------------------------------------------------
 
-    /** The screen scaled to at most 1920 on the long edge, sides rounded down to multiples of 8. */
-    private fun captureSize(): Pair<Int, Int> {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val (sw, sh) = if (Build.VERSION.SDK_INT >= 30) {
-            val b = wm.currentWindowMetrics.bounds
-            dpi = context.resources.displayMetrics.densityDpi
-            b.width() to b.height()
-        } else {
-            val m = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(m)
-            dpi = m.densityDpi
-            m.widthPixels to m.heightPixels
+    /**
+     * What the H.264 encoder can do, read once from a throwaway codec. `null` when it cannot be
+     * asked: the size is then only limited by [MAX_LONG_EDGE].
+     */
+    private val videoCaps: MediaCodecInfo.VideoCapabilities? by lazy {
+        try {
+            val probe = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            try {
+                probe.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
+            } finally {
+                probe.release()
+            }
+        } catch (_: Exception) {
+            null
         }
-        val scale = min(1f, 1920f / max(sw, sh))
-        val w = max(16, ((sw * scale).toInt() / 8) * 8)
-        val h = max(16, ((sh * scale).toInt() / 8) * 8)
+    }
+
+    /**
+     * The screen as it is held right now, in pixels. Asked of the display itself, not of a
+     * WindowManager: that one belongs to the application context and can still report the old
+     * orientation when [DisplayManager.DisplayListener.onDisplayChanged] fires after a rotation.
+     * `getRealMetrics` is deprecated but it follows the rotation, and the display's size is
+     * already new when that event arrives.
+     */
+    private fun screenSize(): Pair<Int, Int> {
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val display = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val m = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        display.getRealMetrics(m)
+        dpi = m.densityDpi
+        return m.widthPixels to m.heightPixels
+    }
+
+    /**
+     * The picture size: the whole screen at its own resolution, scaled down only when the encoder
+     * cannot do that size at 60 fps or it is longer than [MAX_LONG_EDGE]. The sides are multiples
+     * of 8 (and of what the encoder asks), so the aspect is the screen's to within a few pixels.
+     */
+    private fun captureSize(): Pair<Int, Int> {
+        val (sw, sh) = screenSize()
+        val caps = videoCaps
+        val step = max(8, max(caps?.widthAlignment ?: 2, caps?.heightAlignment ?: 2))
+        var scale = min(1f, MAX_LONG_EDGE.toFloat() / max(sw, sh))
+        var w = 0
+        var h = 0
+        for (attempt in 0 until 8) {
+            w = max(16, ((sw * scale).toInt() / step) * step)
+            h = max(16, ((sh * scale).toInt() / step) * step)
+            if (caps == null || caps.areSizeAndRateSupported(w, h, 60.0)) break
+            scale *= 0.85f
+        }
         return w to h
+    }
+
+    /** About 0.064 bit per pixel and frame (8 Mbit/s at 1080p60), within what the encoder takes. */
+    private fun bitrateFor(width: Int, height: Int): Int {
+        val wanted = (width.toLong() * height * 60 * 64 / 1000).toInt().coerceIn(4_000_000, 16_000_000)
+        return videoCaps?.bitrateRange?.clamp(wanted) ?: wanted
     }
 
     private fun watchRotation() {
@@ -375,7 +416,7 @@ class ScreenMirror(
         init {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, bitrateFor(width, height))
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 60)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
@@ -474,6 +515,9 @@ class ScreenMirror(
 private const val FLAG_KEYFRAME = 1
 private const val FLAG_AUDIO = 4
 private const val SAMPLE_RATE = 48_000
+
+/** The longest side of the picture, in pixels: a screen up to this is sent at its own resolution. */
+private const val MAX_LONG_EDGE = 2560
 
 /** 10 ms of 48 kHz stereo 16 bit: 480 sample pairs of 4 bytes. Small chunks, small delay. */
 private const val CHUNK_BYTES = 480 * 4

@@ -6,6 +6,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -87,6 +88,21 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         call(Request.Builder().url(settings().baseUrl + "/api/windows/$id/focus").post("".toRequestBody(null)).build())
     }
 
+    /** Gives up fast: a PC that is off or away is not worth the 120 seconds the lists get. */
+    private val quick by lazy {
+        http.newBuilder()
+            .callTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /** Shows a notification of this phone on the PC's desktop (jfremote's `/api/phone_notification`). */
+    suspend fun phoneNotification(app: String, title: String, text: String) {
+        val body = JSONObject().put("app", app).put("title", title).put("text", text).toString()
+            .toRequestBody("application/json".toMediaType())
+        call(Request.Builder().url(settings().baseUrl + "/api/phone_notification").post(body).build(), quick)
+    }
+
     suspend fun launchApp(command: String) {
         val body = JSONObject().put("command", command).toString()
             .toRequestBody("application/json".toMediaType())
@@ -103,9 +119,9 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         }
     }
 
-    private suspend fun call(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun call(request: Request, client: OkHttpClient = http): String = withContext(Dispatchers.IO) {
         val response = try {
-            http.newCall(request).execute()
+            client.newCall(request).execute()
         } catch (e: javax.net.ssl.SSLException) {
             throw IllegalStateException("The PC's certificate is not the one this phone was paired with: pair again")
         }

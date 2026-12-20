@@ -57,6 +57,8 @@ data class Settings(
     val btName: String = "",
     /** Optional manual MAC address fallback for Android 10+ where the OS hides hardware MACs. */
     val manualMac: String = "",
+    /** Send the phone's notifications to the PC's desktop (see [NotificationForwarder]); needs notification access. */
+    val forwardNotifications: Boolean = true,
 ) {
     val configured: Boolean
         get() = (if (bluetooth) btAddress.isNotBlank() else host.isNotBlank()) && token.isNotBlank() && pin.isNotBlank()
@@ -94,6 +96,7 @@ class Prefs(context: Context) {
         btAddress = sp.getString("bt_address", "") ?: "",
         btName = sp.getString("bt_name", "") ?: "",
         manualMac = sp.getString("manual_mac", "") ?: "",
+        forwardNotifications = sp.getBoolean("forward_notifications", true),
     )
 
     fun save(s: Settings) = sp.edit {
@@ -116,6 +119,7 @@ class Prefs(context: Context) {
         putString("bt_address", s.btAddress)
         putString("bt_name", s.btName)
         putString("manual_mac", s.manualMac)
+        putBoolean("forward_notifications", s.forwardNotifications)
     }
 
     /** The windows to open in Gaming Mode by themselves (see [AutoPlay]). */

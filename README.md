@@ -60,6 +60,14 @@ home folder, and the folder is created when missing. A file never replaces one w
 (`shot.png` becomes `shot (1).png`). Files up to 11 MB. The Commands screen's upload button uses the
 same folder. The server has to be updated and restarted.
 
+## Notifications on the PC
+
+jfconnect sends the phone's notifications to the PC, where jfremote shows them on the desktop (it uses `notify-send`). It is a notification listener service: Android starts it by itself and keeps it running, the app does not have to be open. Allow it once: Settings > "Allow notification access" opens Android's list, switch jfconnect on (on a sideloaded install Android may call it restricted: app settings, three dots, Allow restricted settings).
+
+What is sent is what interrupts you: notifications that make a sound or pop up. Silent ones, ongoing ones (music, downloads, running services), group summaries, ones an app keeps local to the phone or hides on the lock screen, and jfconnect's own stay on the phone. The same text posted again (a progress counter) is sent once. A PC that is off or out of reach just misses it, nothing is queued.
+
+To turn it off, switch **Show this phone's notifications on the PC** off in Settings (it applies at once). The PC can refuse them too: `phone_notifications = false` in jfremote's ini. **Send a test notification to the PC** in Settings checks the whole path. Dismissing a notification on the phone does not close it on the PC.
+
 ## Air mouse
 
 Switch "Air mouse" on in the remote screen and point the top edge of the phone at the PC screen: turning

@@ -134,6 +134,13 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         settings.value = s
     }
 
+    /** The notification switch of the settings screen: applies at once, no reconnect. */
+    fun setForwardNotifications(on: Boolean) {
+        val s = settings.value.copy(forwardNotifications = on)
+        prefs.save(s)
+        settings.value = s
+    }
+
     fun applySettings(s: Settings) {
         prefs.save(s)
         settings.value = s

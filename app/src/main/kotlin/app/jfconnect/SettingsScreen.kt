@@ -36,7 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.roundToInt
+
+/** Whether the user has allowed notification access to jfconnect (what [NotificationForwarder] needs). */
+private fun notificationAccessGranted(context: android.content.Context) =
+    NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 
 @Composable
 fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -> Unit) {
@@ -145,6 +152,11 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var hideLayers by remember { mutableStateOf(saved.hideLayers) }
     var cursorSizeOn by remember { mutableStateOf(saved.cursorSize > 0) }
     var cursorSize by remember { mutableStateOf(if (saved.cursorSize > 0) saved.cursorSize.toFloat() else 64f) }
+
+    // allowed in Android's own settings, which the user comes back from
+    var notificationAccess by remember { mutableStateOf(notificationAccessGranted(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationAccess = notificationAccessGranted(context) }
+    var notificationMessage by remember { mutableStateOf<String?>(null) }
 
     val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -368,6 +380,66 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                     "the connection is lost. Needs a jff with the layer-all command.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            Text("Notifications on the PC", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Show this phone's notifications on the PC", Modifier.weight(1f))
+                Switch(checked = saved.forwardNotifications, onCheckedChange = { app.setForwardNotifications(it) })
+            }
+            Text(
+                "Each notification that makes a sound or pops up on the phone (a chat message, a finished build) also " +
+                    "appears on the PC's desktop, with its app, title and text, while this switch is on. Silent, ongoing " +
+                    "(music, downloads) and lock-screen-secret notifications are not sent. The text goes to the PC over " +
+                    "the same pinned connection as everything else, and is not kept there. Turn the switch off to stop " +
+                    "sending at once. jfremote can also refuse them with phone_notifications = false in its ini.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (saved.forwardNotifications && !notificationAccess) {
+                Text(
+                    "Android has to allow it first: tap the button, pick jfconnect in the list and switch it on. " +
+                        "If Android says the setting is restricted (the app was not installed from a store), open the " +
+                        "app settings, tap the three dots at the top and choose Allow restricted settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(
+                    onClick = {
+                        context.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Allow notification access") }
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:${context.packageName}"),
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Open the app settings") }
+            }
+            if (saved.forwardNotifications && notificationAccess) {
+                Text("Sending is on: notifications go to the PC while it is reachable.", style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedButton(
+                enabled = saved.configured,
+                onClick = {
+                    notificationMessage = "Sending…"
+                    scope.launch {
+                        notificationMessage = try {
+                            app.api.phoneNotification("jfconnect", "Test notification", "This one came from your phone.")
+                            "Sent: it should show on the PC now"
+                        } catch (e: Exception) {
+                            e.message ?: "Could not send it"
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Send a test notification to the PC") }
+            notificationMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             val autoRules by app.autoPlay.rules.collectAsState()
             Text("Auto-play windows", style = MaterialTheme.typography.titleMedium)
             Text(
