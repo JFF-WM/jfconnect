@@ -2,7 +2,16 @@ package app.jfconnect
 
 import android.Manifest
 import android.graphics.Color as AndroidColor
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -65,6 +74,82 @@ class MainActivity : ComponentActivity() {
         if (granted) app.client.start(app.settings.value)
     }
 
+    // Notifications to the PC: the permissions it cannot work without are asked every time the app opens
+    private var askedPost = false
+    private var askedBattery = false
+    private var askingPost = false
+    private var setupDialog: AlertDialog? = null
+    private val askPostNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        askingPost = false
+        // granted: on to the next step; denied: the dialog that sends the user to the app's settings
+        setupNotifications()
+    }
+
+    /**
+     * The forwarder is useless without two things, so the app asks for them at every start until they
+     * are there: the app's own notifications (Android 13+ has a system dialog for it, and where that
+     * does not show or was denied before, a dialog that opens the app's notification settings), and the
+     * notification access (only the user can switch it on, so a dialog opens that screen). The dialogs
+     * cannot be dismissed; the only other way out is switching the feature off, which is also what
+     * Settings does. After those, running in the background is asked once per start (not required).
+     */
+    private fun setupNotifications() {
+        val s = app.settings.value
+        if (isFinishing || !s.forwardNotifications || askingPost || setupDialog?.isShowing == true) return
+        val notificationsOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        if (notificationsOn) NotificationForwarder.refresh()
+        if (!notificationsOn) {
+            if (Build.VERSION.SDK_INT >= 33 && !askedPost) {
+                askedPost = true
+                askingPost = true
+                askPostNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                requireSetting(
+                    "Allow notifications",
+                    "jfconnect needs to be allowed to show notifications: it shows one while it sends your " +
+                        "phone's notifications to the PC. On the next screen turn notifications on.",
+                ) {
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName),
+                    )
+                }
+            }
+            return
+        }
+        if (!NotificationForwarder.accessGranted(this)) {
+            requireSetting(
+                "Notification access",
+                "jfconnect needs notification access to read this phone's notifications and show them on your " +
+                    "PC. Android needs you to switch it on yourself: on the next screen turn on jfconnect.",
+            ) { NotificationForwarder.openAccessSettings(this) }
+            return
+        }
+        NotificationForwarder.ensureBound(this)
+        val power = getSystemService(PowerManager::class.java)
+        if (!askedBattery && !power.isIgnoringBatteryOptimizations(packageName)) {
+            askedBattery = true
+            try {
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+                )
+            } catch (e: Exception) {
+                // no such screen on this phone: running in the background is only a help
+            }
+        }
+    }
+
+    /** A dialog that stays until the user opens the setting (or turns the feature off): onStart asks again when they come back. */
+    private fun requireSetting(title: String, message: String, open: () -> Unit) {
+        setupDialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton("Open the setting") { _, _ -> open() }
+            .setNegativeButton("Turn this feature off") { _, _ -> app.setForwardNotifications(false) }
+            .show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -73,6 +158,12 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MaterialTheme(colorScheme = Colors) { Root(app) }
+        }
+        // the switch in Settings turned on while the app is open: ask for the permissions now, not at the next start
+        lifecycleScope.launch {
+            app.settings.map { it.forwardNotifications }.distinctUntilChanged().collect { on ->
+                if (on && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) setupNotifications()
+            }
         }
     }
 
@@ -88,10 +179,12 @@ class MainActivity : ComponentActivity() {
         }
         app.client.start(s)
         app.autoPlay.setForeground(true)
+        setupNotifications()
     }
 
     override fun onStop() {
         super.onStop()
+        setupDialog?.dismiss()
         app.autoPlay.setForeground(false)
         app.client.stop()
     }

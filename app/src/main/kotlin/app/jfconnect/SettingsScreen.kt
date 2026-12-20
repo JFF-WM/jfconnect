@@ -42,8 +42,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.roundToInt
 
 /** Whether the user has allowed notification access to jfconnect (what [NotificationForwarder] needs). */
-private fun notificationAccessGranted(context: android.content.Context) =
-    NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+private fun notificationAccessGranted(context: android.content.Context) = NotificationForwarder.accessGranted(context)
 
 @Composable
 fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -> Unit) {
@@ -157,6 +156,20 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var notificationAccess by remember { mutableStateOf(notificationAccessGranted(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationAccess = notificationAccessGranted(context) }
     var notificationMessage by remember { mutableStateOf<String?>(null) }
+    // Android 13+: without this the service runs, but its status-bar notification is hidden
+    var canPost by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    var serviceStatus by remember { mutableStateOf(NotificationForwarder.status()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        canPost = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (canPost) NotificationForwarder.refresh()
+        NotificationForwarder.ensureBound(context)
+        serviceStatus = NotificationForwarder.status()
+    }
+    val postPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        canPost = granted
+        if (granted) NotificationForwarder.refresh()
+        serviceStatus = NotificationForwarder.status()
+    }
 
     val portNumber = port.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -383,7 +396,11 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             Text("Notifications on the PC", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Show this phone's notifications on the PC", Modifier.weight(1f))
-                Switch(checked = saved.forwardNotifications, onCheckedChange = { app.setForwardNotifications(it) })
+                Switch(
+                    checked = saved.forwardNotifications,
+                    // MainActivity asks for the permissions by itself when this turns on
+                    onCheckedChange = { app.setForwardNotifications(it) },
+                )
             }
             Text(
                 "Each notification that makes a sound or pops up on the phone (a chat message, a finished build) also " +
@@ -393,6 +410,27 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                     "sending at once. jfremote can also refuse them with phone_notifications = false in its ini.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (saved.forwardNotifications && !canPost) {
+                Text(
+                    "jfconnect is not allowed to show its own notification, so the status bar icon that shows the " +
+                        "service is running is hidden. Allow notifications for jfconnect.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            postPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Allow jfconnect to show notifications") }
+            }
             if (saved.forwardNotifications && !notificationAccess) {
                 Text(
                     "Android has to allow it first: tap the button, pick jfconnect in the list and switch it on. " +
@@ -401,12 +439,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Button(
-                    onClick = {
-                        context.startActivity(
-                            android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
+                    onClick = { NotificationForwarder.openAccessSettings(context) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Allow notification access") }
                 OutlinedButton(
@@ -421,8 +454,8 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Open the app settings") }
             }
-            if (saved.forwardNotifications && notificationAccess) {
-                Text("Sending is on: notifications go to the PC while it is reachable.", style = MaterialTheme.typography.bodySmall)
+            if (saved.forwardNotifications) {
+                Text("Service: $serviceStatus", style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(
                 enabled = saved.configured,

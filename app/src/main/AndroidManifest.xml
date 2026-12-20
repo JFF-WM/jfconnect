@@ -10,7 +10,10 @@
     <!-- casting the phone's screen to the PC (MirrorService): a foreground service of the media projection type -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- asks the user once to let the notification forwarder run in the background (Xiaomi and others stop it otherwise) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- optional Bluetooth connection to the PC (see BluetoothBridge): paired devices and the link to one -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -61,10 +64,14 @@
             android:name=".NotificationForwarder"
             android:exported="true"
             android:label="@string/app_name"
+            android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Forwards the phone's notifications to the user's own PC" />
         </service>
 
         <service
