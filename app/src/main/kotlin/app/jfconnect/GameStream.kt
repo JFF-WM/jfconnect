@@ -20,6 +20,7 @@ import okio.ByteString
 import org.json.JSONException
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What the game picture is doing. */
 sealed interface GameState {
@@ -41,9 +42,9 @@ sealed interface GameState {
  *
  * Every websocket message is one jff frame: `[u32 len][u32 flags][u16 w][u16 h][u64 pts_us]` (big
  * endian, flag 1 = keyframe, 2 = end of stream) and the Annex-B access unit. The decoder is made on
- * the first keyframe (it carries SPS + PPS) and again when the picture changes size. A frame that
- * cannot be given to the decoder is dropped, and then nothing is shown until the next keyframe;
- * when that takes too long the stream is asked for again, which starts with a keyframe.
+ * the first keyframe (it carries SPS + PPS) and again when the picture changes size. After a frame
+ * that cannot be given to the decoder nothing can be shown until a keyframe, so one is asked for
+ * (the text `keyframe`); when none comes the whole stream is asked for again.
  */
 class GameStream(
     private val scope: CoroutineScope,
@@ -69,6 +70,10 @@ class GameStream(
     private var codecH = 0
     private var needKey = true
     private var needKeySince = 0L
+    private var askedKeyAt = 0L
+
+    /** Frames given to the decoder since it last gave a picture back. */
+    private val unseen = AtomicInteger()
 
     /** What jff or jfremote said when it could not stream: retrying will not change it. */
     @Volatile
@@ -138,11 +143,17 @@ class GameStream(
         watchdog?.cancel()
         watchdog = scope.launch {
             while (true) {
-                delay(3000)
+                delay(ASK_KEY_MS)
                 synchronized(this@GameStream) {
                     if (gen != generation || !wanted) return@launch
-                    // connected, but no keyframe to start from for a while: ask for the stream again
-                    if (socket != null && needKey && now() - needKeySince > 3000) connect()
+                    if (socket == null || !needKey) return@synchronized
+                    // the first picture may take longer: the PC starts an encoder and moves the window
+                    val patience = if (codec != null) 3000 else 6000
+                    if (now() - needKeySince > patience) {
+                        connect()
+                        return@synchronized
+                    }
+                    if (codec != null) askKey()
                 }
             }
         }
@@ -185,6 +196,7 @@ class GameStream(
             codec = c
             codecW = w
             codecH = h
+            unseen.set(0)
             renderThread = Thread({ drain(c) }, "jfconnect-game-render").apply { start() }
             true
         } catch (e: Exception) {
@@ -200,6 +212,7 @@ class GameStream(
             while (!Thread.currentThread().isInterrupted) {
                 var index = c.dequeueOutputBuffer(info, 10_000)
                 if (index < 0) continue // timeout, or the output format changed
+                unseen.set(0)
                 while (true) {
                     val newer = c.dequeueOutputBuffer(info, 0)
                     if (newer < 0) break
@@ -239,10 +252,11 @@ class GameStream(
         }
         val c = codec ?: return
         try {
-            val index = c.dequeueInputBuffer(if (key) 20_000 else 2_000)
+            // frames come in bunches when the Wi-Fi hiccups: waiting costs less than losing one
+            val index = c.dequeueInputBuffer(INPUT_WAIT_US)
             if (index < 0) {
-                // the decoder cannot keep up: dropping a delta frame breaks the ones after it
-                if (!key) waitForKey()
+                // dropping a frame breaks the ones after it
+                waitForKey()
                 return
             }
             val buffer: ByteBuffer = c.getInputBuffer(index) ?: return
@@ -256,6 +270,12 @@ class GameStream(
             buffer.put(raw, HEADER, size)
             c.queueInputBuffer(index, 0, size, pts, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
             if (key) needKey = false
+            if (unseen.incrementAndGet() > STUCK_FRAMES) {
+                // it takes frames and shows none: start a new one
+                teardown()
+                waitForKey()
+                return
+            }
             val playing = _state.value
             if (playing !is GameState.Playing || playing.width != w || playing.height != h) {
                 _state.value = GameState.Playing(w, h, (playing as? GameState.Playing)?.encoder)
@@ -270,6 +290,14 @@ class GameStream(
     private fun waitForKey() {
         if (!needKey) needKeySince = now()
         needKey = true
+        askKey()
+    }
+
+    /** Asks the PC for a keyframe, not more often than [ASK_KEY_MS]. */
+    private fun askKey() {
+        if (now() - askedKeyAt < ASK_KEY_MS) return
+        askedKeyAt = now()
+        socket?.send("keyframe")
     }
 
     private fun handleText(text: String) {
@@ -334,6 +362,9 @@ class GameStream(
 
     private companion object {
         const val HEADER = 20
+        const val INPUT_WAIT_US = 200_000L
+        const val STUCK_FRAMES = 60
+        const val ASK_KEY_MS = 500L
 
         fun int(b: ByteArray, o: Int) =
             ((b[o].toInt() and 0xff) shl 24) or ((b[o + 1].toInt() and 0xff) shl 16) or
