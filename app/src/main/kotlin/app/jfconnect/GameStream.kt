@@ -77,14 +77,17 @@ class GameStream(
 
     /**
      * Starts the stream for [windowId] onto [surface]: a picture that fits [boxW] x [boxH], at most
-     * [fps] a second, about [bitrateKbps]. Starting again (a new surface, say) replaces the old one.
+     * [fps] a second, about [bitrateKbps]. With [phoneScale] the window leaves the PC's monitors for one
+     * of its own, the size of the box and drawn at that scale
+     * (fullscreen there with [phoneFull]). Starting again (a new surface, say) replaces the old one.
      */
     @Synchronized
-    fun start(windowId: Int, surface: Surface, boxW: Int, boxH: Int, fps: Int, bitrateKbps: Int) {
+    fun start(windowId: Int, surface: Surface, boxW: Int, boxH: Int, fps: Int, bitrateKbps: Int, phoneScale: Float? = null, phoneFull: Boolean = false) {
         stopLocked()
         this.windowId = windowId
         this.surface = surface
-        this.query = "w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps"
+        this.query = "w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps" + (phoneScale?.let { "&phone_scale=$it" } ?: "") +
+            (if (phoneFull) "&phone_full=1" else "")
         wanted = true
         connect()
     }

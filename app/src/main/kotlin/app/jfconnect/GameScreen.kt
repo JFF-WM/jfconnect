@@ -40,11 +40,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -76,6 +78,42 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     var fallback by remember { mutableStateOf(false) }
     LaunchedEffect(game) { if (game is GameState.Unsupported) fallback = true }
 
+    var surface by remember { mutableStateOf<Surface?>(null) }
+    // Android gives the same Surface object again after the app was in the background
+    var surfaceCount by remember { mutableStateOf(0) }
+    var appId by remember { mutableStateOf<String?>(null) }
+    // the game leaves the PC's monitor for one of its own, the size of this phone; null until known
+    var ownScreen by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(windowId) {
+        appId = try {
+            app.api.windowAppId(windowId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        ownScreen = app.client.serverConfig.value.phoneScreen && appId?.let(app::isPhoneGame) == true
+    }
+    LaunchedEffect(surface, surfaceCount, ownScreen) {
+        val target = surface ?: return@LaunchedEffect
+        val own = ownScreen ?: return@LaunchedEffect
+        val real = realScreen(context)
+        val long = maxOf(real.x, real.y)
+        val short = minOf(real.x, real.y)
+        if (own) {
+            // the phone's exact shape, or there would be bars again
+            val fit = (GAME_MAX_W / long.toFloat()).coerceAtMost(1f)
+            app.game.start(
+                windowId, target, (long * fit).toInt(), (short * fit).toInt(), GAME_FPS, GAME_BITRATE_KBPS,
+                phoneScale = 1f, phoneFull = true,
+            )
+        } else {
+            app.game.start(
+                windowId, target, long.coerceAtMost(GAME_MAX_W), short.coerceAtMost(GAME_MAX_H), GAME_FPS, GAME_BITRATE_KBPS,
+            )
+        }
+    }
+
     // Lock landscape + immersive fullscreen while Gaming Mode is open
     DisposableEffect(windowId) {
         val activity = context as? Activity
@@ -95,6 +133,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             app.game.stop()
             app.audio.stop()
             app.client.send("gamepad_reset")
+            // before the freeze: a frozen game does not follow
+            if (ownScreen == true) app.client.send("phone_screen_end")
             // the game stops using the CPU, GPU and sound while nobody plays it. Playing it again
             // thaws it: the `focus` below makes jff thaw a frozen window first.
             if (app.settings.value.freezeOnLeave) app.client.send("window_freeze", windowId, true)
@@ -114,9 +154,9 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         onDispose { if (fallback) app.windows.close(owner = "game") }
     }
 
-    // Focus the game window on the PC when entering Gaming Mode
-    LaunchedEffect(windowId) {
-        runCatching { app.api.focusWindow(windowId) }
+    // Focus the game window on the PC when entering Gaming Mode (on its own screen jfremote does it)
+    LaunchedEffect(windowId, ownScreen) {
+        if (ownScreen == false) runCatching { app.api.focusWindow(windowId) }
     }
 
     Box(
@@ -141,15 +181,14 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                     SurfaceView(ctx).apply {
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
-                                val metrics = ctx.resources.displayMetrics
-                                val w = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtMost(GAME_MAX_W)
-                                val h = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtMost(GAME_MAX_H)
-                                app.game.start(windowId, holder.surface, w, h, GAME_FPS, GAME_BITRATE_KBPS)
+                                surface = holder.surface
+                                surfaceCount++
                             }
 
                             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
                             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                surface = null
                                 app.game.stop()
                             }
                         })
@@ -234,6 +273,19 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             }
             TextButton(onClick = { touchMode = touchMode.next(serverConfig.directTouch) }) {
                 Text(touchMode.label, color = Color.White)
+            }
+            val own = ownScreen
+            if (serverConfig.phoneScreen && own != null && !fallback) {
+                TextButton(onClick = {
+                    if (own) {
+                        app.game.stop()
+                        app.client.send("phone_screen_end")
+                    }
+                    ownScreen = !own
+                    appId?.let { app.setPhoneGame(it, !own) }
+                }) {
+                    Text(if (own) "Screen: phone" else "Screen: PC", color = Color.White)
+                }
             }
             TextButton(onClick = { showControls = !showControls }) {
                 Text(if (showControls) "Hide Pad" else "Show Pad", color = Color.White)

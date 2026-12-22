@@ -128,6 +128,11 @@ class Prefs(context: Context) {
         putBoolean("forward_notifications", s.forwardNotifications)
     }
 
+    /** App ids of the games that Gaming Mode gives a screen of their own. */
+    fun loadPhoneGames(): Set<String> = sp.getStringSet("phone_games", null).orEmpty().toSet()
+
+    fun savePhoneGames(games: Set<String>) = sp.edit { putStringSet("phone_games", games) }
+
     /** The PC's theme as jfremote last sent it, so the app opens in the right colours before it connects. */
     fun loadPcTheme(): PcTheme? = sp.getString("pc_theme", null)?.let {
         try {

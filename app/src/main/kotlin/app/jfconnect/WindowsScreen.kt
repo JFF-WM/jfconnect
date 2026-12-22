@@ -73,12 +73,14 @@ fun WindowsScreen(
     onFocused: () -> Unit,
     onPlay: (Int) -> Unit,
     onView: (Int) -> Unit,
+    onPhone: (Int) -> Unit,
 ) {
     val stream = app.windows
     val windows by stream.windows.collectAsState()
     val frames by stream.frames.collectAsState()
     val link by stream.link.collectAsState()
     val error by stream.error.collectAsState()
+    val serverConfig by app.client.serverConfig.collectAsState()
     val autoRules by app.autoPlay.rules.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -145,6 +147,7 @@ fun WindowsScreen(
                     },
                     onPlay = { onPlay(window.id) },
                     onView = { onView(window.id) },
+                    onPhone = if (serverConfig.phoneScreen) ({ onPhone(window.id) }) else null,
                     autoOn = autoRules.any { it.matches(window) },
                     onAuto = {
                         val name = window.title.ifBlank { window.appId }
@@ -171,6 +174,8 @@ private fun WindowCard(
     onClick: () -> Unit,
     onPlay: () -> Unit,
     onView: () -> Unit,
+    /** Null when the PC cannot send a window to the phone. */
+    onPhone: (() -> Unit)?,
     autoOn: Boolean,
     onAuto: () -> Unit,
 ) {
@@ -232,7 +237,10 @@ private fun WindowCard(
                     )
                 }
             }
-            if (!window.private) {
+        }
+        if (!window.private) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                if (onPhone != null) TextButton(onClick = onPhone) { Text("To phone") }
                 TextButton(onClick = onView) { Text("View") }
                 TextButton(onClick = onPlay) { Text("Play") }
                 TextButton(

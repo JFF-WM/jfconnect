@@ -2,9 +2,11 @@ package app.jfconnect
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Point
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -13,6 +15,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -76,6 +79,19 @@ private const val GAME_FPS = 60
 private const val GAME_BITRATE_KBPS = 10_000
 private const val TAP_MS = 200L
 
+/** Send to phone: the longest side of the PC's virtual monitor in px, and the picture's bitrate. */
+private const val PHONE_MAX_W = 2400
+private const val PHONE_BITRATE_KBPS = 14_000
+
+/** How big the PC draws for the phone, compared to the phone's own apps: desktop apps need more room. */
+private const val PHONE_SCALE = 0.72f
+
+/** The whole screen in px, also what is under the system bars and the camera. */
+fun realScreen(context: Context): Point {
+    @Suppress("DEPRECATION")
+    return Point().also { (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(it) }
+}
+
 /**
  * The bar of pen mode: (label, key as VirtualInput.press_key names it). Krita's shortcuts, which
  * most other drawing programs share: undo, redo, brush, eraser, brush smaller and bigger, save.
@@ -117,8 +133,9 @@ private fun isPenTip(change: PointerInputChange): Boolean {
 private const val MOVE_INTERVAL_MS = 16L
 private const val SCROLL_PX_PER_NOTCH = 80f
 
+/** A window of the PC on the whole screen. With [ownScreen] it leaves the PC's monitors for one the size of this phone. */
 @Composable
-fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
+fun ViewModeScreen(app: JfconnectApp, windowId: Int, ownScreen: Boolean = false, onBack: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -141,6 +158,7 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         }
         onDispose {
             app.game.stop()
+            if (ownScreen) app.client.send("phone_screen_end")
             activity?.requestedOrientation = prevOrientation
             activity?.window?.let { win ->
                 WindowCompat.getInsetsController(win, view).show(WindowInsetsCompat.Type.systemBars())
@@ -153,9 +171,12 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         onDispose { view.keepScreenOn = false }
     }
 
-    LaunchedEffect(windowId) {
+    // the PC focuses it by itself on its way here
+    if (!ownScreen) LaunchedEffect(windowId) {
         runCatching { app.api.focusWindow(windowId) }
     }
+    // made for this screen, so real touches are the natural way in, whatever View mode was left at
+    var direct by remember { mutableStateOf(ownScreen || settings.viewDirectTouch) }
 
     var keyboardOn by remember { mutableStateOf(false) }
     // every touch draws at once, whatever it looks like (see PointerLayer)
@@ -265,6 +286,17 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
                             val metrics = ctx.resources.displayMetrics
+                            if (ownScreen) {
+                                val real = realScreen(ctx)
+                                val fit = (PHONE_MAX_W / maxOf(real.x, real.y).toFloat()).coerceAtMost(1f)
+                                app.game.start(
+                                    windowId, holder.surface,
+                                    (maxOf(real.x, real.y) * fit).toInt(), (minOf(real.x, real.y) * fit).toInt(),
+                                    GAME_FPS, PHONE_BITRATE_KBPS,
+                                    phoneScale = (metrics.density * fit * PHONE_SCALE).coerceAtLeast(1f),
+                                )
+                                return
+                            }
                             val w = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtMost(GAME_MAX_W)
                             val h = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtMost(GAME_MAX_H)
                             app.game.start(windowId, holder.surface, w, h, GAME_FPS, GAME_BITRATE_KBPS)
@@ -300,7 +332,7 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         // the picture is letterboxed inside the screen: a touch maps onto the picture, not the screen
         val aspect = playing?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
         // the pen draws with the mouse button whatever the touch button says
-        if (settings.viewDirectTouch && serverConfig.directTouch && !penMode) {
+        if (direct && serverConfig.directTouch && !penMode) {
             DirectTouchLayer(
                 client = app.client,
                 windowId = windowId,
@@ -372,8 +404,11 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                 )
             }
             if (serverConfig.directTouch) {
-                TextButton(onClick = { app.setViewDirectTouch(!settings.viewDirectTouch) }) {
-                    Text(if (settings.viewDirectTouch) "Touch: direct" else "Touch: mouse", color = Color.White)
+                TextButton(onClick = {
+                    direct = !direct
+                    if (!ownScreen) app.setViewDirectTouch(direct)
+                }) {
+                    Text(if (direct) "Touch: direct" else "Touch: mouse", color = Color.White)
                 }
             }
             TextButton(onClick = { penMode = true }) {

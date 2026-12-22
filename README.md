@@ -157,6 +157,18 @@ down closes it). There is no right click, and an app without touch support only 
 a mouse: use *Touch: mouse* (*Touch: pointer* in Gaming Mode) for those. *Pen* keeps drawing with the
 mouse button. The button only shows when jfremote and jff support it (`ext_virtual_touch_v1`).
 
+*Screen: PC / phone* in the top bar gives the game a screen of its own, fullscreen and in the shape of the
+phone, and leaves the PC's monitor free. It is off until you switch it on, and remembered for each game. The
+game changes resolution when it goes and comes back. *Touch: camera* needs a game that locks the pointer
+there, because the PC's mouse stays on the real monitors; a gamepad always works.
+
+**To phone.** *To phone* on a window card takes the window off the PC's screen and gives it one of its
+own, the size and shape of the phone, with real touch: the PC is free for somebody else meanwhile. It goes
+back to its monitor when you leave (or a few seconds after the connection is lost). The PC still has one
+pointer and one keyboard focus, so touching here moves them. The text size is `PHONE_SCALE` in
+`ViewModeScreen.kt`. It needs a jfremote with `phone_screen.py`, and is sharpest with a jff whose
+`output-scale` works on virtual monitors.
+
 **Auto-play.** *Auto* on a window card remembers the window (its app id and title, and the id it has
 now), and from then on a window like it opens in Gaming Mode by itself the moment it starts on the PC,
 while the app is open. Windows that are already open when the app starts, or when *Auto* is first

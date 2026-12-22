@@ -75,6 +75,10 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         )
     }
 
+    /** The app id of a window, null when it is gone or has none. */
+    suspend fun windowAppId(id: Int): String? =
+        getArray("/api/windows").firstOrNull { it.optInt("id", -1) == id }?.optString("app_id")?.ifBlank { null }
+
     /** The window in front, null when none has the focus. */
     suspend fun frontWindow(): FrontWindow? {
         val window = getArray("/api/windows").firstOrNull { it.optBoolean("focused") } ?: return null

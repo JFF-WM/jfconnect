@@ -302,7 +302,7 @@ private fun Root(app: JfconnectApp) {
     LaunchedEffect(Unit) {
         app.autoPlay.launches.collect { id ->
             val route = nav.currentDestination?.route.orEmpty()
-            if (route.startsWith("game/") || route.startsWith("view/")) return@collect
+            if (route.startsWith("game/") || route.startsWith("view/") || route.startsWith("phone/")) return@collect
             nav.navigate("game/$id")
         }
     }
@@ -338,7 +338,17 @@ private fun Root(app: JfconnectApp) {
                     onFocused = { nav.popBackStack() },
                     onPlay = { id -> nav.navigate("game/$id") },
                     onView = { id -> nav.navigate("view/$id") },
+                    onPhone = { id -> nav.navigate("phone/$id") },
                 )
+            }
+            composable(
+                "phone/{windowId}",
+                arguments = listOf(navArgument("windowId") { type = NavType.IntType }),
+            ) { entry ->
+                val windowId = entry.arguments?.getInt("windowId") ?: return@composable
+                JffTheme(dark = true, pc = pcTheme) {
+                    ViewModeScreen(app, windowId, ownScreen = true, onBack = { nav.popBackStack() })
+                }
             }
             composable(
                 "view/{windowId}",

@@ -150,6 +150,14 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         settings.value = s
     }
 
+    fun isPhoneGame(appId: String): Boolean = appId in prefs.loadPhoneGames()
+
+    /** Remembers Gaming Mode's screen button for this game. */
+    fun setPhoneGame(appId: String, on: Boolean) {
+        val games = prefs.loadPhoneGames()
+        prefs.savePhoneGames(if (on) games + appId else games - appId)
+    }
+
     /** Remembers View mode's touch button (no reconnect, unlike [applySettings]). */
     fun setViewDirectTouch(on: Boolean) {
         val s = settings.value.copy(viewDirectTouch = on)
