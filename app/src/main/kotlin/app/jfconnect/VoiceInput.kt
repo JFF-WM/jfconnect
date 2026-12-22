@@ -12,13 +12,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -26,7 +22,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
@@ -130,16 +125,11 @@ fun VoiceInputButton(
         }
     }
 
-    val missingPermission = !micPermissionGranted
-    val bg = if (isListening) MaterialTheme.colorScheme.error else Gruv.Key
-    val bgPressed = if (isListening) MaterialTheme.colorScheme.error else Gruv.KeyDown
-    val iconColor = if (isListening) Color.White else Gruv.Cream
-
     RemoteKey(
         modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
-        color = bg,
-        pressedColor = bgPressed,
+        shape = CircleShape,
+        color = if (isListening) Jff.error else Jff.surface,
+        pressedColor = if (isListening) Jff.error else Jff.raised,
         onClick = {
             when {
                 !micPermissionGranted && !micDeniedPermanently ->
@@ -169,10 +159,14 @@ fun VoiceInputButton(
         }
     ) {
         Icon(
-            imageVector = if (missingPermission) Icons.Default.MicOff else Icons.Default.Mic,
-            contentDescription = "Voice input",
-            tint = iconColor,
-            modifier = Modifier.fillMaxHeight(0.55f)
+            if (micPermissionGranted) Tabler.Microphone else Tabler.MicrophoneOff,
+            contentDescription = when {
+                !micPermissionGranted -> "Allow the microphone"
+                isListening -> "Listening, tap to stop"
+                else -> "Speak"
+            },
+            tint = if (isListening) Jff.base else Jff.text,
+            modifier = Modifier.size(26.dp),
         )
     }
 }

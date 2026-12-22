@@ -65,8 +65,10 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     val frames by app.windows.frames.collectAsState()
     var showControls by remember { mutableStateOf(true) }
     // what touching the picture does: turn the camera (relative mouse motion, what a game that locks
-    // the pointer understands), put the PC's pointer where the finger is (menus), or nothing
+    // the pointer understands), put the PC's pointer where the finger is (menus), put the fingers
+    // themselves on the window, or nothing
     var touchMode by remember { mutableStateOf(TouchMode.Camera) }
+    val serverConfig by app.client.serverConfig.collectAsState()
     // the top bar folded into a handle in the corner
     var barHidden by remember { mutableStateOf(false) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
@@ -208,14 +210,18 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         if (touchMode == TouchMode.Camera) {
             val settings by app.settings.collectAsState()
             CameraTouchLayer(app.client, settings.cameraSensitivity, Modifier.fillMaxSize())
-        } else if (touchMode == TouchMode.Pointer) {
+        } else if (touchMode != TouchMode.Off) {
             // the picture is letterboxed inside the screen: the touch maps onto the picture, not the screen
             val aspect = if (fallback) {
                 frames[windowId]?.let { it.width.toFloat() / it.height }
             } else {
                 (game as? GameState.Playing)?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
             }
-            WindowTouchLayer(app.client, windowId, aspect, Modifier.fillMaxSize())
+            if (touchMode == TouchMode.Direct && serverConfig.directTouch) {
+                DirectTouchLayer(app.client, windowId, aspect, Modifier.fillMaxSize())
+            } else {
+                WindowTouchLayer(app.client, windowId, aspect, Modifier.fillMaxSize())
+            }
         }
 
         // Top-center floating bar: toggle on-screen controls or exit
@@ -226,7 +232,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             TextButton(onClick = { app.audio.setMuted(!muted) }) {
                 Text(if (muted) "Sound off" else "Sound on", color = if (audioError != null && !muted) MaterialTheme.colorScheme.error else Color.White)
             }
-            TextButton(onClick = { touchMode = touchMode.next() }) {
+            TextButton(onClick = { touchMode = touchMode.next(serverConfig.directTouch) }) {
                 Text(touchMode.label, color = Color.White)
             }
             TextButton(onClick = { showControls = !showControls }) {
@@ -354,9 +360,14 @@ private fun VirtualStick(modifier: Modifier = Modifier, onMove: (Int, Int) -> Un
 private enum class TouchMode(val label: String) {
     Camera("Touch: camera"),
     Pointer("Touch: pointer"),
+    Direct("Touch: direct"),
     Off("Touch: off");
 
-    fun next() = values()[(ordinal + 1) % values().size]
+    /** [direct]: whether the PC can take the fingers as touches. */
+    fun next(direct: Boolean): TouchMode {
+        val modes = values().filter { it != Direct || direct }
+        return modes[(modes.indexOf(this) + 1) % modes.size]
+    }
 }
 
 private const val LOOK_SEND_GAP_MS = 8L

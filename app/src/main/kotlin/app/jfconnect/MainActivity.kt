@@ -26,14 +26,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -45,22 +43,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val Cream = Color(0xFFEBDBB2)
-private val Dark = Color(0xFF1D2021)
-
-private val Colors = darkColorScheme(
-    primary = Color(0xFF458588),
-    onPrimary = Cream,
-    secondary = Cream,
-    onSecondary = Dark,
-    background = Dark,
-    onBackground = Cream,
-    surface = Color(0xFF282828),
-    onSurface = Cream,
-    surfaceVariant = Color(0xFF333130),
-    onSurfaceVariant = Cream,
-)
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as JfconnectApp
@@ -157,7 +139,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         setContent {
-            MaterialTheme(colorScheme = Colors) { Root(app) }
+            val settings by app.settings.collectAsState()
+            val pcTheme by app.pcTheme.collectAsState()
+            val dark = isDarkTheme(settings.theme, pcTheme)
+            // the clock and the battery have to be readable on the app's own background
+            LaunchedEffect(dark) {
+                val bars = if (dark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
+            JffTheme(dark, pcTheme) { Root(app) }
         }
         // the switch in Settings turned on while the app is open: ask for the permissions now, not at the next start
         lifecycleScope.launch {
@@ -291,6 +282,7 @@ private fun Root(app: JfconnectApp) {
     val menuScope = rememberCoroutineScope()
     val start = if (app.settings.value.configured) "remote" else "settings"
     val settings by app.settings.collectAsState()
+    val pcTheme by app.pcTheme.collectAsState()
     val backStack by nav.currentBackStackEntryAsState()
     val activeMode = when (val route = backStack?.destination?.route) {
         "remote" -> if (settings.airEnabled) "airmouse" else "touchpad"
@@ -353,22 +345,27 @@ private fun Root(app: JfconnectApp) {
                 arguments = listOf(navArgument("windowId") { type = NavType.IntType }),
             ) { entry ->
                 val windowId = entry.arguments?.getInt("windowId") ?: return@composable
-                ViewModeScreen(
-                    app = app,
-                    windowId = windowId,
-                    onBack = { nav.popBackStack() },
-                )
+                // drawn over a black screen, whatever the theme
+                JffTheme(dark = true, pc = pcTheme) {
+                    ViewModeScreen(
+                        app = app,
+                        windowId = windowId,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
             }
             composable(
                 "game/{windowId}",
                 arguments = listOf(navArgument("windowId") { type = NavType.IntType }),
             ) { entry ->
                 val windowId = entry.arguments?.getInt("windowId") ?: return@composable
-                GameScreen(
-                    app = app,
-                    windowId = windowId,
-                    onBack = { nav.popBackStack() },
-                )
+                JffTheme(dark = true, pc = pcTheme) {
+                    GameScreen(
+                        app = app,
+                        windowId = windowId,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
             }
             composable("menu") {
                 MenuScreen(

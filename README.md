@@ -20,6 +20,28 @@ named, so a fake server on the network cannot take its place. A phone paired wit
 the windows but cannot control the PC. Windows of apps listed in `private_apps` show as a "Private
 window" card, without picture or title. Scanning uses Google's code scanner (Play services).
 
+## The remote screen
+
+The switch in the bottom bar picks one of two layouts, and the app remembers it.
+
+- **Air**: the phone points, and the screen is a mouse for the thumb. Click, Right, and a wheel: drag it to
+  scroll, tap it for a middle click. The body scrolls too (a tap on it clicks). The PC's volume is at the
+  side, because the phone's volume keys click in this mode. The pointer stands still while a finger is on
+  the mouse.
+- **Touch**: a touchpad with a strip that scrolls with one finger, and Click, Middle and Right along its edge.
+
+Both have Back, Forward, Enter, Full and Drag, and the bar with the keyboard, voice typing and **More**
+(arrows, page keys, volume, Cast screen, PC menu, closing the PC's window). The top row shows the window in
+front (tap it for every window), Overview and Settings. The icons are Tabler Icons (MIT, `assets/licenses`).
+
+## Colours
+
+The app takes its colours from the `theme { }` block of the PC's jff config: jfremote reads it and sends
+it on every connect, and again when you save the file. It is remembered, so the app opens in them too.
+Without the block (or with an older jfremote) the app has the same colours built in (`Theme.kt`).
+Settings → Theme picks Same as the PC (its `mode`), Dark, Light or Same as the phone. View mode and
+Gaming Mode are always dark. The font is Sora (SIL Open Font License, `assets/licenses`).
+
 ## Gestures
 
 - one finger: move the pointer; short tap: left click
@@ -70,7 +92,7 @@ To turn it off, switch **Show this phone's notifications on the PC** off in Sett
 
 ## Air mouse
 
-Switch "Air mouse" on in the remote screen and point the top edge of the phone at the PC screen: turning
+Pick **Air** at the bottom of the remote screen and point the top edge of the phone at the PC screen: turning
 it moves the pointer sideways, tipping it moves it up and down. While it is on, the volume keys click
 (up = left, down = right) and a finger on the touch area freezes the pointer, so tapping does not shake
 the cursor. The switch is remembered until you turn it off. While it is on, one finger dragging up or down on the touch area scrolls (a tap still clicks). Sensitivity is in Settings. It uses the same `move_cursor` / `get_cursor_position` commands as the touch area.
@@ -127,6 +149,14 @@ fps, about 10 Mbit/s: `GAME_*` in `GameScreen.kt`). The on-screen pad and any ga
 phone go to the PC as a virtual gamepad. Touching the picture touches the window on the PC at the same spot (`window_pointer`): the pointer follows the finger, a short tap clicks there, two fingers scroll, a short two-finger tap right-clicks (the *Touch on/off* button in the top bar switches this). With a jfremote that does not have `/ws/game` yet, the window
 is shown as the slower JPEG pictures of the windows screen.
 
+**Direct touch.** *Touch: direct*, in Gaming Mode's touch button and in View mode's bar, sends your
+fingers to the window as real touches instead of moving the pointer: smooth two-finger scrolling, pinch,
+and the app on the PC decides what is a tap, a drag or a long press. View mode remembers the choice. An
+app gets at most two fingers, three belong to jff (sideways switches workspace, up opens the overview,
+down closes it). There is no right click, and an app without touch support only gets the first finger, as
+a mouse: use *Touch: mouse* (*Touch: pointer* in Gaming Mode) for those. *Pen* keeps drawing with the
+mouse button. The button only shows when jfremote and jff support it (`ext_virtual_touch_v1`).
+
 **Auto-play.** *Auto* on a window card remembers the window (its app id and title, and the id it has
 now), and from then on a window like it opens in Gaming Mode by itself the moment it starts on the PC,
 while the app is open. Windows that are already open when the app starts, or when *Auto* is first
@@ -138,7 +168,7 @@ keeps changing is only recognised while its app id and title still match what wa
 
 ## Dragging windows
 
-The remote screen has a **Drag a window** switch. Switched on, the PC gets the modifier key and the
+The remote screen has a **Drag** key. Switched on, the PC gets the modifier key and the
 left mouse button held down (jff `hold-key` and `click-hold`), so moving the pointer with the touch
 area (or the air mouse) carries the window under it, like holding Super and dragging with a mouse.
 Switch it off to drop the window. Taps do not click while it is on.

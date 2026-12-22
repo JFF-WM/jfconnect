@@ -48,6 +48,7 @@ private fun notificationAccessGranted(context: android.content.Context) = Notifi
 fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -> Unit) {
     val saved by app.settings.collectAsState()
     val link by app.client.link.collectAsState()
+    val pcTheme by app.pcTheme.collectAsState()
     var host by remember { mutableStateOf(saved.host) }
     var port by remember { mutableStateOf(saved.port.toString()) }
     var pasted by remember { mutableStateOf("") }
@@ -320,6 +321,21 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                 ) { Text("Forget this PC") }
             }
             pairMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Text("Theme")
+            THEMES.forEach { (id, label) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { app.setTheme(id) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = saved.theme == id, onClick = { app.setTheme(id) })
+                    Text(label)
+                }
+            }
+            Text(
+                if (pcTheme != null) "The colours come from the theme block of the PC's jff config."
+                else "The PC's jff config has no theme block (or jfremote is too old to send it): the app uses its own colours.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Invert two-finger scroll", Modifier.weight(1f))
                 Switch(checked = invert, onCheckedChange = { invert = it })

@@ -56,7 +56,8 @@ class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            ShareCard(state, onDismiss = { finish() })
+            val pcTheme = app.pcTheme.value
+            JffTheme(isDarkTheme(app.settings.value.theme, pcTheme), pcTheme) { ShareCard(state, onDismiss = { finish() }) }
         }
         // a rotation or a second share must not run it twice
         if (savedInstanceState == null) lifecycleScope.launch { share(intent) }
@@ -140,9 +141,9 @@ class ShareActivity : ComponentActivity() {
 @Composable
 private fun ShareCard(state: ShareState, onDismiss: () -> Unit) {
     val accent = when (state) {
-        is ShareState.Working -> Gruv.Aqua
-        is ShareState.Done -> Gruv.Green
-        is ShareState.Failed -> Gruv.Red
+        is ShareState.Working -> Jff.accent
+        is ShareState.Done -> Jff.success
+        is ShareState.Failed -> Jff.error
     }
     val text = when (state) {
         is ShareState.Working -> state.text
@@ -162,8 +163,8 @@ private fun ShareCard(state: ShareState, onDismiss: () -> Unit) {
                 .widthIn(max = 320.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp))
-                .background(Gruv.Panel)
-                .border(1.dp, Gruv.Hairline, RoundedCornerShape(28.dp))
+                .background(Jff.surface)
+                .border(1.dp, Jff.border, RoundedCornerShape(28.dp))
                 // taps on the card itself do not close it
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .padding(24.dp),
@@ -171,8 +172,8 @@ private fun ShareCard(state: ShareState, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             AssetIcon("app/menu.svg", Modifier.size(44.dp))
-            Text("Send to PC", color = Gruv.Cream.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(text, color = Gruv.Cream, fontSize = 15.sp, textAlign = TextAlign.Center)
+            Text("Send to PC", color = Jff.textDim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(text, color = Jff.text, fontSize = 15.sp, textAlign = TextAlign.Center)
             if (state is ShareState.Working) {
                 CircularProgressIndicator(color = accent, strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
             } else {

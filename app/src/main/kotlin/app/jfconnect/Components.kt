@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -31,10 +32,12 @@ import kotlinx.coroutines.launch
 /** One of the SVGs the web UI used, from assets/icons (e.g. "app/menu.svg"). */
 @Composable
 fun AssetIcon(name: String, modifier: Modifier = Modifier) {
+    // drawn in one colour, so they follow the theme
     AsyncImage(
         model = "file:///android_asset/icons/$name",
         contentDescription = null,
         modifier = modifier,
+        colorFilter = ColorFilter.tint(Jff.text),
     )
 }
 

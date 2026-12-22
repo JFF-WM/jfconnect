@@ -34,7 +34,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -60,9 +59,6 @@ private const val MAX_THUMB_PX = 960
 
 /** The thumbnails are 16:10 boxes, the server fits each window picture inside the box asked for. */
 private const val THUMB_ASPECT = 1.6f
-
-private val ThumbBackground = Color(0xFF1D2021)
-private val FocusedBorder = Color(0xFF458588)
 
 /**
  * Every window on the PC as a thumbnail, drawn once when its card first shows (not live: that is
@@ -183,11 +179,11 @@ private fun WindowCard(
         Modifier
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .then(if (window.focused) Modifier.border(2.dp, FocusedBorder, shape) else Modifier)
+            .then(if (window.focused) Modifier.border(2.dp, Jff.accent, shape) else Modifier)
             .clickable(onClick = onClick),
     ) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(THUMB_ASPECT).background(ThumbBackground),
+            Modifier.fillMaxWidth().aspectRatio(THUMB_ASPECT).background(Jff.base),
             contentAlignment = Alignment.Center,
         ) {
             if (window.private) {
@@ -211,7 +207,7 @@ private fun WindowCard(
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xCC1D2021))
+                        .background(Jff.base.copy(alpha = 0.8f))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }

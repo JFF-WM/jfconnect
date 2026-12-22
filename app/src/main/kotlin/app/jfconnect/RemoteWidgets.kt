@@ -8,7 +8,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -43,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -50,9 +55,16 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick as clickAction
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,25 +73,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/** The gruvbox palette the whole remote screen is drawn with. */
-object Gruv {
-    val Bg = Color(0xFF1D2021)
-    val Panel = Color(0xFF282828)
-    val PadTop = Color(0xFF312F2D)
-    val PadBottom = Color(0xFF292725)
-    val Key = Color(0xFF3C3836)
-    val KeyDown = Color(0xFF55504B)
-    val Hairline = Color(0x1FEBDBB2)
-    val Cream = Color(0xFFEBDBB2)
-    val Aqua = Color(0xFF458588)
-    val AquaDown = Color(0xFF356568)
-    val AquaLight = Color(0xFF83A598)
-    val Red = Color(0xFFFB4934)
-    val Green = Color(0xFF8EC07C)
-    val Yellow = Color(0xFFFABD2F)
-    val Gray = Color(0xFF928374)
-}
 
 @Composable
 fun rememberTick(): () -> Unit {
@@ -90,11 +83,13 @@ fun rememberTick(): () -> Unit {
     }
 }
 
-/** Background, hairline border and a small "press in" animation shared by every key. */
+/** Background and a small "press in" animation shared by every key. */
 @Composable
-private fun Modifier.keyLook(pressed: Boolean, shape: Shape, color: Color, pressedColor: Color): Modifier {
+private fun Modifier.keyLook(pressed: Boolean, shape: Shape, color: Color, pressedColor: Color, shrink: Boolean = true): Modifier {
+    // on the light theme a key is almost the colour of what is under it
+    val outline = color == Jff.raised && Jff.base.luminance() > 0.5f
     val bg by animateColorAsState(if (pressed) pressedColor else color, tween(90), label = "keyBg")
-    val scale by animateFloatAsState(if (pressed) 0.95f else 1f, tween(90), label = "keyScale")
+    val scale by animateFloatAsState(if (pressed && shrink) 0.95f else 1f, tween(90), label = "keyScale")
     return this
         .graphicsLayer {
             scaleX = scale
@@ -102,7 +97,63 @@ private fun Modifier.keyLook(pressed: Boolean, shape: Shape, color: Color, press
         }
         .clip(shape)
         .background(bg)
-        .border(1.dp, Gruv.Hairline, shape)
+        .then(if (outline) Modifier.border(1.dp, Jff.border, shape) else Modifier)
+}
+
+/**
+ * A mouse button, a part of a bigger shape that clips it. [hold] is told at once when a finger is on it, before the click goes out on the
+ * release: the air mouse keeps the pointer still meanwhile, or the press would shake it off its target.
+ */
+@Composable
+fun ClickKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color = Jff.raised,
+    pressedColor: Color = Jff.border,
+    hold: (Boolean) -> Unit = {},
+    onClick: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val tick = rememberTick()
+    val held by rememberUpdatedState(hold)
+    val action by rememberUpdatedState(onClick)
+    Box(
+        modifier
+            .alpha(if (enabled) 1f else 0.45f)
+            .keyLook(pressed, RectangleShape, color, pressedColor, shrink = false)
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                role = Role.Button
+                if (!enabled) disabled()
+                clickAction {
+                    if (enabled) action()
+                    enabled
+                }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    held(true)
+                    pressed = true
+                    tick()
+                    try {
+                        val up = waitForUpOrCancellation()
+                        if (up != null) {
+                            up.consume()
+                            action()
+                        }
+                    } finally {
+                        pressed = false
+                        held(false)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
 }
 
 /** A key that acts on release, like a normal button. */
@@ -110,8 +161,8 @@ private fun Modifier.keyLook(pressed: Boolean, shape: Shape, color: Color, press
 fun RemoteKey(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(18.dp),
-    color: Color = Gruv.Key,
-    pressedColor: Color = Gruv.KeyDown,
+    color: Color = Jff.raised,
+    pressedColor: Color = Jff.border,
     onClick: () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -163,13 +214,17 @@ fun Modifier.repeatPress(onPressed: (Boolean) -> Unit, onTick: () -> Unit): Modi
 fun RepeatKey(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(18.dp),
+    color: Color = Jff.raised,
+    /** Read aloud instead of the content, for a key that only shows a sign. */
+    name: String? = null,
     onTick: () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
-            .keyLook(pressed, shape, Gruv.Key, Gruv.KeyDown)
+            .keyLook(pressed, shape, color, if (color == Jff.surface) Jff.raised else Jff.border)
+            .semantics { if (name != null) contentDescription = name }
             .repeatPress({ pressed = it }, onTick),
         contentAlignment = Alignment.Center,
         content = content,
@@ -189,7 +244,7 @@ private fun DrawScope.chevron(color: Color, strokeWidth: Float, half: Float, dy:
 
 /** Crisp drawn chevrons, so the arrows do not depend on a font. */
 @Composable
-fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Gruv.Cream, stroke: Dp = 2.4.dp) {
+fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Jff.text, stroke: Dp = 2.4.dp) {
     Canvas(modifier) {
         val half = size.minDimension * 0.3f
         val sw = stroke.toPx()
@@ -218,39 +273,10 @@ fun GlyphKey(label: String, glyph: Glyph, modifier: Modifier = Modifier, onClick
             GlyphIcon(glyph, Modifier.size(24.dp))
             Text(
                 label,
-                color = Gruv.Cream,
+                color = Jff.text,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-            )
-        }
-    }
-}
-
-/** One of the quick actions across the top: an icon over a tiny label. */
-@Composable
-fun ActionTile(
-    label: String,
-    icon: String,
-    modifier: Modifier = Modifier,
-    iconSize: Dp = 28.dp,
-    color: Color = Gruv.Key,
-    pressedColor: Color = Gruv.KeyDown,
-    onClick: () -> Unit,
-) {
-    RemoteKey(modifier, shape = RoundedCornerShape(20.dp), color = color, pressedColor = pressedColor, onClick = onClick) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-                // the SVGs have different margins around the drawing, so each one gets its own size
-                AssetIcon(icon, Modifier.requiredSize(iconSize))
-            }
-            Text(
-                label,
-                color = Gruv.Cream.copy(alpha = 0.75f),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                modifier = Modifier.padding(top = 3.dp),
             )
         }
     }
@@ -263,14 +289,14 @@ fun DPad(client: RemoteClient, modifier: Modifier = Modifier) {
         modifier
             .aspectRatio(1f)
             .clip(CircleShape)
-            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF34312F), Color(0xFF2A2827))))
-            .border(1.dp, Gruv.Hairline, CircleShape),
+            .background(Jff.raised)
+            .border(1.dp, Jff.border, CircleShape),
     ) {
         @Composable
         fun Arrow(key: String, glyph: Glyph, zone: Modifier) {
             var pressed by remember { mutableStateOf(false) }
             val overlay by animateColorAsState(
-                if (pressed) Color(0x33EBDBB2) else Color.Transparent,
+                if (pressed) Jff.border else Color.Transparent,
                 tween(80),
                 label = "arrowBg",
             )
@@ -293,29 +319,29 @@ fun DPad(client: RemoteClient, modifier: Modifier = Modifier) {
         RemoteKey(
             Modifier.align(Alignment.Center).fillMaxWidth(0.36f).aspectRatio(1f),
             shape = CircleShape,
-            color = Gruv.Cream,
-            pressedColor = Color(0xFFC9BA94),
+            color = Jff.accent,
+            pressedColor = Jff.accent.copy(alpha = 0.8f),
             onClick = { client.send("press_key", "KEY_ENTER") },
         ) {
-            Text("Enter", color = Gruv.Bg, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text("Enter", color = Jff.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
 
-/** A tappable card with a switch, for the two modes under the touch area. */
+/** A tappable card with a switch. */
 @Composable
 fun ToggleCard(
     title: String,
     caption: String,
-    icon: String,
+    icon: ImageVector,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val bg by animateColorAsState(if (checked) Gruv.Aqua.copy(alpha = 0.22f) else Gruv.Panel, tween(150), label = "toggleBg")
-    val border by animateColorAsState(if (checked) Gruv.Aqua else Gruv.Hairline, tween(150), label = "toggleBorder")
+    val bg by animateColorAsState(if (checked) Jff.accent.copy(alpha = 0.18f) else Jff.raised, tween(150), label = "toggleBg")
+    val border by animateColorAsState(if (checked) Jff.accent else Jff.border, tween(150), label = "toggleBorder")
     Row(
         modifier
             .height(60.dp)
@@ -327,12 +353,12 @@ fun ToggleCard(
             .padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AssetIcon(icon, Modifier.size(24.dp))
+        Icon(icon, contentDescription = null, tint = Jff.text, modifier = Modifier.size(24.dp))
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(title, color = Gruv.Cream, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(title, color = Jff.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(
                 caption,
-                color = Gruv.Cream.copy(alpha = 0.6f),
+                color = Jff.textDim,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -346,12 +372,12 @@ fun ToggleCard(
                 onCheckedChange = null,
                 modifier = Modifier.requiredSize(52.dp, 32.dp).scale(0.78f),
                 colors = SwitchDefaults.colors(
-                    checkedTrackColor = Gruv.Aqua,
-                    checkedThumbColor = Gruv.Cream,
-                    checkedBorderColor = Gruv.Aqua,
-                    uncheckedTrackColor = Gruv.Key,
-                    uncheckedThumbColor = Gruv.Gray,
-                    uncheckedBorderColor = Color(0xFF665C54),
+                    checkedTrackColor = Jff.accent,
+                    checkedThumbColor = Jff.onAccent,
+                    checkedBorderColor = Jff.accent,
+                    uncheckedTrackColor = Jff.surface,
+                    uncheckedThumbColor = Jff.textDim,
+                    uncheckedBorderColor = Jff.border,
                 ),
             )
         }

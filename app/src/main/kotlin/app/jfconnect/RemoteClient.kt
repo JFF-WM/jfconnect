@@ -49,8 +49,8 @@ class JffTrip(val totalMs: Double, val serverMs: Double?, val error: String?)
 
 private const val LOST = Long.MIN_VALUE
 
-/** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server. */
-data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3)
+/** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server, and whether it takes `window_touch`. */
+data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3, val directTouch: Boolean = false)
 
 /**
  * The /ws websocket of the jfremote server: every command is `{"command": ..., "args": [...]}`.
@@ -126,6 +126,10 @@ class RemoteClient(
 
     suspend fun awaitConnected(timeoutMs: Long = 5000): Boolean =
         withTimeoutOrNull(timeoutMs) { link.first { it is Link.Connected } } != null
+
+    /** Told the PC's theme on every connect and when it changes, null when the PC's jff config has none. */
+    @Volatile
+    var onTheme: (JSONObject?) -> Unit = {}
 
     /** False when the message could not be queued (not connected, or too big). */
     fun send(command: String, vararg args: Any): Boolean {
@@ -321,8 +325,10 @@ class RemoteClient(
                     _config.value = ServerConfig(
                         speed = if (speed.isNaN() || speed <= 0) old.speed else speed,
                         scrollSteps = if (steps <= 0) old.scrollSteps else steps,
+                        directTouch = value.optBoolean("window_touch", false),
                     )
                 }
+                value.has("theme") -> onTheme(value.optJSONObject("theme"))
                 value.has("pong") -> {
                     val sentNs = value.optLong("pong", 0L)
                     if (sentNs != 0L) {

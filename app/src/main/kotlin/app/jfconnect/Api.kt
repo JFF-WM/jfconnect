@@ -23,6 +23,9 @@ data class Script(val filename: String, val label: String)
 data class Monitor(val name: String, val width: Int?, val height: Int?, val enabled: Boolean)
 
 /** The HTTP side of the jfremote server (the lists the web UI renders as HTML). */
+/** [name] as people know it ("Firefox"), [appId] for its icon. */
+data class FrontWindow(val name: String, val appId: String?)
+
 class Api(private val http: OkHttpClient, private val settings: () -> Settings) {
 
     /** Turns "/static/x.svg" into a full url; full urls stay as they are. */
@@ -70,6 +73,18 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
             it.optInt("height", 0).takeIf { h -> h > 0 },
             it.getBoolean("enabled"),
         )
+    }
+
+    /** The window in front, null when none has the focus. */
+    suspend fun frontWindow(): FrontWindow? {
+        val window = getArray("/api/windows").firstOrNull { it.optBoolean("focused") } ?: return null
+        if (window.optBoolean("private")) return FrontWindow("Private window", null)
+        // org.mozilla.firefox: the last part is the name
+        val id = window.optString("app_id")
+        // a Steam game's id is only a number, its title says more
+        val name = if (id.startsWith("steam_app_")) "" else id.removeSuffix(".desktop").substringAfterLast('.')
+        val shown = name.ifBlank { window.optString("title") }.ifBlank { return null }
+        return FrontWindow(shown.replaceFirstChar { it.uppercase() }, id.ifBlank { null })
     }
 
     /** Switches a monitor ("on", "off" or "toggle"); returns whether it is lit afterwards. */

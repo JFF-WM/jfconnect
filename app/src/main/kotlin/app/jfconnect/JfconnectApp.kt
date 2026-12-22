@@ -24,6 +24,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         private set
     lateinit var api: Api
         private set
+
+    /** The `theme { }` block of the PC's jff config, null when it has none. */
+    lateinit var pcTheme: MutableStateFlow<PcTheme?>
+        private set
     lateinit var client: RemoteClient
         private set
 
@@ -75,6 +79,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         super.onCreate()
         prefs = Prefs(this)
         settings = MutableStateFlow(prefs.load())
+        pcTheme = MutableStateFlow(prefs.loadPcTheme())
         bridge = BluetoothBridge(this)
         useBridge(settings.value)
         connectionTracker = ConnectionTracker({ settings.value }) {
@@ -112,6 +117,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         api = Api(http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()) { settings.value }
         val sockets = http.newBuilder().socketFactory(NoDelayFactory()).pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
         client = RemoteClient(scope, sockets, connectionTracker) { phoneName(this) }
+        client.onTheme = { json ->
+            prefs.savePcTheme(json)
+            pcTheme.value = json?.let(PcTheme::parse)
+        }
         windows = WindowStream(scope, sockets) { settings.value }
         // its own socket: the windows screen opens and closes `windows` at will
         autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)
@@ -130,6 +139,20 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     /** Remembers the air mouse switch (no reconnect, unlike [applySettings]). */
     fun setAirEnabled(on: Boolean) {
         val s = settings.value.copy(airEnabled = on)
+        prefs.save(s)
+        settings.value = s
+    }
+
+    /** The theme choice of the settings screen: applies at once, no reconnect. */
+    fun setTheme(theme: String) {
+        val s = settings.value.copy(theme = theme)
+        prefs.save(s)
+        settings.value = s
+    }
+
+    /** Remembers View mode's touch button (no reconnect, unlike [applySettings]). */
+    fun setViewDirectTouch(on: Boolean) {
+        val s = settings.value.copy(viewDirectTouch = on)
         prefs.save(s)
         settings.value = s
     }

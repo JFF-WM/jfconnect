@@ -29,9 +29,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 
-private val WsColor = Color(0xFF458588)
-private val JffColor = Color(0xFFD79921)
-private val LostColor = Color(0xFFCC241D)
+private val WsColor = Color(0xFF4F82E3)
+private val JffColor = Color(0xFFC98A1B)
+private val LostColor = Color(0xFFD95050)
 
 /** A probe slower than this counts as a stall. */
 private const val STALL_MS = 100.0

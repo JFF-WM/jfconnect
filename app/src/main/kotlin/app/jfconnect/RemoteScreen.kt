@@ -1,35 +1,15 @@
 package app.jfconnect
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings as SettingsIcon
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,9 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -58,6 +36,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 // the field always holds this one invisible character, so a Backspace on an "empty" field still
 // reaches onValueChange as a shorter text
@@ -110,11 +90,26 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { askCaptureWithSound() }
 
+    fun setCasting(on: Boolean) {
+        if (!on) {
+            app.mirror.stop()
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                castContext, android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            askCaptureWithSound()
+        }
+    }
+
     DisposableEffect(Unit) {
         app.volumeKeysActive = true
         onDispose { app.volumeKeysActive = false }
     }
 
+    var more by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     fun setDragging(on: Boolean) {
         dragging = on
@@ -144,6 +139,7 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
     val air = remember { AirMouse(context, client, scope) { sensitivity.toFloat() } }
     DisposableEffect(airOn) {
         if (airOn) {
+            air.paused = false
             if (air.start()) {
                 app.airActive = true
             } else {
@@ -162,6 +158,24 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
         app.dragging = false
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { foreground = true }
+    // the phone is being read and tapped, not pointed
+    LaunchedEffect(more) { air.paused = more }
+
+    // the name in the top row; asked again and again because jff's focus changes on its own
+    var front by remember { mutableStateOf<FrontWindow?>(null) }
+    LaunchedEffect(link, foreground, settings.bluetooth) {
+        if (link != Link.Connected || !foreground) return@LaunchedEffect
+        while (true) {
+            front = try {
+                app.api.frontWindow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            delay(if (settings.bluetooth) 5000 else 2000)
+        }
+    }
 
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -170,140 +184,35 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
 
     Box(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            StatusRow(link, settings, onRetry = { client.start(settings) }, onSettings = onSettings)
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val tile = Modifier.weight(1f).height(68.dp)
-                ActionTile(
-                    "Menu", "app/menu.svg", tile, iconSize = 34.dp,
-                    color = Gruv.Aqua, pressedColor = Gruv.AquaDown, onClick = onMenu,
-                )
-                ActionTile("Windows", "app/windows.svg", tile, iconSize = 28.dp, onClick = onWindows)
-                ActionTile("Overview", "app/expo.svg", tile, iconSize = 28.dp) { client.send("overview") }
-                ActionTile("Fullscreen", "app/fullscreen.svg", tile, iconSize = 37.dp) {
-                    client.send("press_key", "KEY_F11")
-                }
-                ActionTile(
-                    "Close", "app/close.svg", tile, iconSize = 44.dp,
-                    color = Gruv.Red.copy(alpha = 0.18f), pressedColor = Gruv.Red.copy(alpha = 0.38f),
-                ) { client.send("close_view") }
-            }
-
-            Touchpad(
-                client,
-                settings.invertScroll,
-                Modifier.weight(1f).fillMaxWidth(),
-                airOn = airOn,
-                dragging = dragging,
-                onTouch = { air.paused = it },
+            RemoteTopRow(
+                link, settings, front,
+                iconUrl = { app.api.appIconUrl(it) },
+                onWindows = onWindows,
+                onOverview = { client.send("overview") },
+                onRetry = { client.start(settings) },
+                onSettings = onSettings,
             )
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToggleCard(
-                    title = "Air mouse",
-                    caption = if (airOn) "Vol keys click" else "Point the phone",
-                    icon = "app/air.svg",
-                    checked = settings.airEnabled,
-                    onChange = { app.setAirEnabled(it) },
-                    modifier = Modifier.weight(1f),
-                )
-                ToggleCard(
-                    title = "Drag window",
-                    caption = if (dragging) "Switch off to drop" else "${dragModifierLabel(settings.dragModifier)} + click",
-                    icon = "app/drag.svg",
-                    checked = dragging,
-                    enabled = link == Link.Connected,
-                    onChange = { setDragging(it) },
-                    modifier = Modifier.weight(1f),
-                )
+            if (settings.airEnabled) {
+                AirControls(client, settings, dragging, hold = { air.paused = it })
+            } else {
+                TouchControls(client, settings, dragging)
             }
-
-            ToggleCard(
-                title = "Cast screen",
-                caption = when (val m = mirrorState) {
-                    MirrorState.Idle -> "Show the phone on the PC"
-                    MirrorState.Starting -> "Starting..."
-                    is MirrorState.Live -> "On the PC, ${m.width}x${m.height}"
-                    is MirrorState.Failed -> m.reason
+            KeyRow(client, dragging, onDrag = { if (link == Link.Connected || !it) setDragging(it) })
+            BottomBar(
+                air = settings.airEnabled,
+                onMode = { on ->
+                    if (dragging) setDragging(false)
+                    app.setAirEnabled(on)
                 },
-                icon = "app/windows.svg",
-                checked = mirrorState is MirrorState.Starting || mirrorState is MirrorState.Live,
-                enabled = link == Link.Connected && !settings.bluetooth,
-                onChange = { on ->
-                    if (!on) {
-                        app.mirror.stop()
-                    } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                        androidx.core.content.ContextCompat.checkSelfPermission(
-                            castContext, android.Manifest.permission.POST_NOTIFICATIONS,
-                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ) {
-                        notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        askCaptureWithSound()
-                    }
+                onKeyboard = {
+                    focus.requestFocus()
+                    keyboard?.show()
                 },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DPad(client, Modifier.size(152.dp))
-                Column(Modifier.weight(1f).height(152.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlyphKey("Page Up", Glyph.DoubleUp, Modifier.weight(1f).fillMaxHeight()) {
-                            client.send("press_key", "KEY_PAGEUP")
-                        }
-                        GlyphKey("Page Down", Glyph.DoubleDown, Modifier.weight(1f).fillMaxHeight()) {
-                            client.send("press_key", "KEY_PAGEDOWN")
-                        }
-                    }
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlyphKey("Back", Glyph.Left, Modifier.weight(1f).fillMaxHeight()) {
-                            client.send("press_key", "KEY_BACK")
-                        }
-                        GlyphKey("Forward", Glyph.Right, Modifier.weight(1f).fillMaxHeight()) {
-                            client.send("press_key", "KEY_FORWARD")
-                        }
-                    }
-                }
-            }
-
-            // --- bottom bar: Vol -, Voice, Keyboard, Vol + ---
-            Row(
-                Modifier.fillMaxWidth().height(56.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RepeatKey(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), onTick = { client.send("voldown") }) {
-                    Text("Vol −", color = Gruv.Cream, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                // Voice button moved directly into the layout
-                VoiceInputButton(app = app, modifier = Modifier.width(76.dp).fillMaxHeight())
-
-                RemoteKey(
-                    Modifier.width(76.dp).fillMaxHeight(),
-                    shape = RoundedCornerShape(28.dp),
-                    color = Gruv.Aqua,
-                    pressedColor = Gruv.AquaDown,
-                    onClick = {
-                        focus.requestFocus()
-                        keyboard?.show()
-                    },
-                ) {
-                    AssetIcon("app/keyboard.svg", Modifier.size(32.dp))
-                }
-
-                RepeatKey(Modifier.weight(1f).fillMaxHeight(), shape = RoundedCornerShape(28.dp), onTick = { client.send("volup") }) {
-                    Text("Vol +", color = Gruv.Cream, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+                onMore = { more = true },
+            ) { VoiceInputButton(app = app, modifier = it) }
         }
 
         BasicTextField(
@@ -340,6 +249,23 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
             ),
             keyboardActions = KeyboardActions(onSend = { client.send("press_key", "KEY_ENTER") }),
         )
+
+        if (more) {
+            MoreSheet(
+                client = client,
+                casting = mirrorState is MirrorState.Starting || mirrorState is MirrorState.Live,
+                castEnabled = link == Link.Connected && !settings.bluetooth,
+                castCaption = when (val m = mirrorState) {
+                    MirrorState.Idle -> "Show the phone on the PC"
+                    MirrorState.Starting -> "Starting..."
+                    is MirrorState.Live -> "On the PC, ${m.width}x${m.height}"
+                    is MirrorState.Failed -> m.reason
+                },
+                onCast = ::setCasting,
+                onMenu = onMenu,
+                onClose = { more = false },
+            )
+        }
     }
 }
 
@@ -349,50 +275,5 @@ private fun typeText(client: RemoteClient, text: String) {
         text.forEach { c -> Keys.forChar(c)?.let { client.send("press_key", it) } }
     } else {
         client.send("type_text", text)
-    }
-}
-
-@Composable
-private fun StatusRow(link: Link, settings: Settings, onRetry: () -> Unit, onSettings: () -> Unit) {
-    val (color, text) = when (link) {
-        Link.Connected -> Gruv.Green to "Connected to ${settings.pcLabel}"
-        Link.Connecting -> Gruv.Yellow to "Connecting…"
-        Link.Disconnected -> Gruv.Gray to if (settings.configured) "Disconnected" else "Not set up"
-        is Link.Failed -> Gruv.Red to link.reason
-    }
-    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier
-                .weight(1f)
-                .height(40.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Gruv.Panel)
-                .border(1.dp, Gruv.Hairline, RoundedCornerShape(50))
-                .padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(16.dp).clip(CircleShape).background(color.copy(alpha = 0.22f)))
-                Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-            }
-            Text(
-                text,
-                color = Gruv.Cream,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
-            )
-            if (link is Link.Failed || link == Link.Disconnected) {
-                TextButton(onClick = onRetry) { Text("Retry", color = Gruv.AquaLight) }
-            }
-        }
-        RemoteKey(
-            Modifier.padding(start = 10.dp).size(40.dp),
-            shape = CircleShape,
-            onClick = onSettings,
-        ) {
-            Icon(Icons.Default.SettingsIcon, contentDescription = "Settings", tint = Gruv.Cream, modifier = Modifier.size(22.dp))
-        }
     }
 }

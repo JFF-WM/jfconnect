@@ -9,8 +9,6 @@ import org.json.JSONObject
 /** The keys that can be held while dragging a window: (id the server knows, name shown). */
 val DRAG_MODIFIERS = listOf("super" to "Super", "alt" to "Alt", "ctrl" to "Ctrl", "shift" to "Shift")
 
-fun dragModifierLabel(id: String) = DRAG_MODIFIERS.firstOrNull { it.first == id }?.second ?: id
-
 /** What the camera sensitivity slider offers (mouse counts per pixel of finger travel). */
 val CAMERA_SENSITIVITY_RANGE = 0.5f..12f
 
@@ -37,6 +35,10 @@ data class Settings(
     val freezeOnLeave: Boolean = true,
     /** The air mouse switch on the remote screen: stays as the user left it until they switch it off. */
     val airEnabled: Boolean = false,
+    /** The app's colours: "pc", "dark", "light" or "system" (see [THEMES]). */
+    val theme: String = "pc",
+    /** View mode sends the fingers as touches (see DirectTouchLayer) instead of moving the PC's pointer. */
+    val viewDirectTouch: Boolean = false,
     /** Held together with the left button to drag a window (the compositor's "move window" key). */
     val dragModifier: String = "super",
     /** Folder on the PC for files sent from the phone (Share menu, Commands). Empty: the server's own choice. */
@@ -87,6 +89,8 @@ class Prefs(context: Context) {
         cameraSensitivity = sp.getFloat("camera_sensitivity", 3.5f).takeIf { it in CAMERA_SENSITIVITY_RANGE } ?: 3.5f,
         freezeOnLeave = sp.getBoolean("freeze_on_leave", true),
         airEnabled = sp.getBoolean("air_enabled", false),
+        theme = sp.getString("theme_choice", null)?.takeIf { id -> THEMES.any { it.first == id } } ?: "pc",
+        viewDirectTouch = sp.getBoolean("view_direct_touch", false),
         dragModifier = (sp.getString("drag_modifier", null) ?: "super").takeIf { id -> DRAG_MODIFIERS.any { it.first == id } } ?: "super",
         uploadFolder = sp.getString("upload_folder", "") ?: "",
         outputScale = sp.getFloat("output_scale", 0f).toDouble().takeIf { it in OUTPUT_SCALE_RANGE } ?: 0.0,
@@ -110,6 +114,8 @@ class Prefs(context: Context) {
         putFloat("camera_sensitivity", s.cameraSensitivity)
         putBoolean("freeze_on_leave", s.freezeOnLeave)
         putBoolean("air_enabled", s.airEnabled)
+        putString("theme_choice", s.theme)
+        putBoolean("view_direct_touch", s.viewDirectTouch)
         putString("drag_modifier", s.dragModifier)
         putString("upload_folder", s.uploadFolder)
         putFloat("output_scale", s.outputScale.toFloat())
@@ -120,6 +126,19 @@ class Prefs(context: Context) {
         putString("bt_name", s.btName)
         putString("manual_mac", s.manualMac)
         putBoolean("forward_notifications", s.forwardNotifications)
+    }
+
+    /** The PC's theme as jfremote last sent it, so the app opens in the right colours before it connects. */
+    fun loadPcTheme(): PcTheme? = sp.getString("pc_theme", null)?.let {
+        try {
+            PcTheme.parse(JSONObject(it))
+        } catch (e: JSONException) {
+            null
+        }
+    }
+
+    fun savePcTheme(json: JSONObject?) = sp.edit {
+        if (json == null) remove("pc_theme") else putString("pc_theme", json.toString())
     }
 
     /** The windows to open in Gaming Mode by themselves (see [AutoPlay]). */

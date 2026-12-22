@@ -124,6 +124,8 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val game by app.game.state.collectAsState()
     val windows by app.windows.windows.collectAsState()
+    val settings by app.settings.collectAsState()
+    val serverConfig by app.client.serverConfig.collectAsState()
 
     val window = windows.firstOrNull { it.id == windowId }
 
@@ -295,12 +297,25 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             )
         }
 
-        PointerLayer(
-            client = app.client,
-            windowId = windowId,
-            alwaysPen = penMode,
-            modifier = Modifier.fillMaxSize(),
-        )
+        // the picture is letterboxed inside the screen: a touch maps onto the picture, not the screen
+        val aspect = playing?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
+        // the pen draws with the mouse button whatever the touch button says
+        if (settings.viewDirectTouch && serverConfig.directTouch && !penMode) {
+            DirectTouchLayer(
+                client = app.client,
+                windowId = windowId,
+                pictureAspect = aspect,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            PointerLayer(
+                client = app.client,
+                windowId = windowId,
+                pictureAspect = aspect,
+                alwaysPen = penMode,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         CollapsibleOverlayBar(
             collapsed = barHidden,
@@ -355,6 +370,11 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                     },
                     color = if (isListening) MaterialTheme.colorScheme.error else Color.White,
                 )
+            }
+            if (serverConfig.directTouch) {
+                TextButton(onClick = { app.setViewDirectTouch(!settings.viewDirectTouch) }) {
+                    Text(if (settings.viewDirectTouch) "Touch: direct" else "Touch: mouse", color = Color.White)
+                }
             }
             TextButton(onClick = { penMode = true }) {
                 Text("Pen", color = Color.White)
@@ -415,10 +435,12 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
 private fun PointerLayer(
     client: RemoteClient,
     windowId: Int,
+    pictureAspect: Float?,
     alwaysPen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val idState by rememberUpdatedState(windowId)
+    val aspect by rememberUpdatedState(pictureAspect)
     val penState by rememberUpdatedState(alwaysPen)
 
     Box(
@@ -426,10 +448,11 @@ private fun PointerLayer(
             val slop = viewConfiguration.touchSlop
 
             fun norm(at: Offset): Pair<Double, Double> {
-                val w = size.width.toFloat().coerceAtLeast(1f)
-                val h = size.height.toFloat().coerceAtLeast(1f)
-                return (at.x / w).coerceIn(0f, 1f).toDouble() to
-                        (at.y / h).coerceIn(0f, 1f).toDouble()
+                val picture = fittedPicture(size.width.toFloat(), size.height.toFloat(), aspect)
+                val w = picture.width.coerceAtLeast(1f)
+                val h = picture.height.coerceAtLeast(1f)
+                return ((at.x - picture.left) / w).coerceIn(0f, 1f).toDouble() to
+                        ((at.y - picture.top) / h).coerceIn(0f, 1f).toDouble()
             }
 
             awaitEachGesture {
