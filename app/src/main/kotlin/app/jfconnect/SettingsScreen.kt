@@ -479,7 +479,10 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                     notificationMessage = "Sending…"
                     scope.launch {
                         notificationMessage = try {
-                            app.api.phoneNotification("jfconnect", "Test notification", "This one came from your phone.")
+                            app.api.phoneNotification(
+                                "jfconnect", "Test notification", "This one came from your phone.",
+                                icon = NotificationPictures.appIcon(context, context.applicationInfo),
+                            )
                             "Sent: it should show on the PC now"
                         } catch (e: Exception) {
                             e.message ?: "Could not send it"

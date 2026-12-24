@@ -115,10 +115,25 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
             .build()
     }
 
-    /** Shows a notification of this phone on the PC's desktop (jfremote's `/api/phone_notification`). */
-    suspend fun phoneNotification(app: String, title: String, text: String) {
-        val body = JSONObject().put("app", app).put("title", title).put("text", text).toString()
-            .toRequestBody("application/json".toMediaType())
+    /**
+     * Shows a notification of this phone on the PC's desktop (jfremote's `/api/phone_notification`).
+     * The pictures come from [NotificationPictures], which keeps them small enough for one request.
+     */
+    suspend fun phoneNotification(
+        app: String,
+        title: String,
+        text: String,
+        icon: ByteArray? = null,
+        picture: ByteArray? = null,
+    ) {
+        // JSON writes "/" as "\/": the URL-safe letters have none, so the size stays what it is
+        fun base64(data: ByteArray) =
+            android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
+        // jfremote shows less than this, a long mail must not use up the room of the pictures
+        val json = JSONObject().put("app", app).put("title", title.take(300)).put("text", text.take(1000))
+        icon?.let { json.put("icon", base64(it)) }
+        picture?.let { json.put("picture", base64(it)) }
+        val body = json.toString().toRequestBody("application/json".toMediaType())
         call(Request.Builder().url(settings().baseUrl + "/api/phone_notification").post(body).build(), quick)
     }
 

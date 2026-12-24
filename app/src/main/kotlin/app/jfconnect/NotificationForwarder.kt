@@ -36,6 +36,9 @@ import kotlinx.coroutines.sync.withLock
  * again with the same text (a progress bar, a counter) is sent once. Whether the PC is on is not
  * a problem: a request that does not get through in a few seconds is dropped.
  *
+ * With the words go the sender's photo (or the app's icon) and the photo in the message, see
+ * [NotificationPictures].
+ *
  * While the switch is on the service also runs in the foreground, with a small, silent
  * notification ("jfconnect is sending your notifications to the PC"): that is what keeps
  * phones that stop background apps (MIUI and the like) from killing it, and what shows that it
@@ -164,12 +167,15 @@ class NotificationForwarder : NotificationListenerService() {
             }
             sent[sbn.key] = digest
         }
-        val label = appLabel(sbn)
+        val info = appInfo(sbn)
+        val label = appLabel(sbn, info)
         scope.launch {
             gate.withLock {
                 try {
-                    app.api.phoneNotification(label, title, text)
-                    Log.i(TAG, "sent: $label")
+                    val icon = NotificationPictures.icon(this@NotificationForwarder, sbn.notification, info)
+                    val picture = NotificationPictures.picture(this@NotificationForwarder, sbn.notification)
+                    app.api.phoneNotification(label, title, text, icon, picture)
+                    Log.i(TAG, "sent: $label (icon ${icon?.size ?: 0} bytes, picture ${picture?.size ?: 0} bytes)")
                 } catch (e: Exception) {
                     // the PC is off, away or says no: there is nobody to tell, and the next one may get through
                     Log.w(TAG, "notification not sent: ${e.message}")
@@ -231,15 +237,18 @@ class NotificationForwarder : NotificationListenerService() {
         return importance >= NotificationManager.IMPORTANCE_DEFAULT
     }
 
-    /** The name of the app that posted it. Android hands the app's info along with the notification. */
-    private fun appLabel(sbn: StatusBarNotification): String {
+    /** The app that posted it: Android hands its info along with the notification. */
+    private fun appInfo(sbn: StatusBarNotification): ApplicationInfo? {
         val extras = sbn.notification.extras
-        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             extras.getParcelable(APP_INFO_EXTRA, ApplicationInfo::class.java)
         } else {
             @Suppress("DEPRECATION")
             extras.getParcelable<ApplicationInfo>(APP_INFO_EXTRA)
         }
+    }
+
+    private fun appLabel(sbn: StatusBarNotification, info: ApplicationInfo?): String {
         val name = try {
             info?.loadLabel(packageManager)?.toString()
         } catch (e: Exception) {
