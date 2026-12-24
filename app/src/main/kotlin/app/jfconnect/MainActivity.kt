@@ -328,8 +328,15 @@ private fun Root(app: JfconnectApp) {
                         }
                     },
                     onWindows = { nav.navigate("windows") },
+                    onNotes = { nav.navigate("notes") },
                     onSettings = { nav.navigate("settings") },
                 )
+            }
+            composable("notes") {
+                NotesScreen(app, onBack = { nav.popBackStack() }, onOpen = { uid -> nav.navigate("note/${uid ?: "new"}") })
+            }
+            composable("note/{uid}") { entry ->
+                NoteScreen(app, entry.arguments?.getString("uid")?.takeIf { it != "new" }, onBack = { nav.popBackStack() })
             }
             composable("windows") {
                 WindowsScreen(

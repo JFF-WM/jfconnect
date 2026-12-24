@@ -74,7 +74,7 @@ private fun Label(text: String, size: Int = 14, color: Color = Jff.text, weight:
     Text(text, color = color, fontSize = size.sp, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }
 
-/** The window in front (tap: every window) or what is wrong with the connection (tap: try again), Overview and Settings. */
+/** The window in front (tap: every window) or what is wrong with the connection (tap: try again), Overview, Notes ([onNotes] null: none) and Settings. */
 @Composable
 fun RemoteTopRow(
     link: Link,
@@ -83,6 +83,7 @@ fun RemoteTopRow(
     iconUrl: (String) -> String,
     onWindows: () -> Unit,
     onOverview: () -> Unit,
+    onNotes: (() -> Unit)?,
     onRetry: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -94,7 +95,9 @@ fun RemoteTopRow(
         is Link.Failed -> Jff.error to link.reason
     }
     val shape = RoundedCornerShape(20.dp)
-    Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // three of them would leave too little for the name of the window
+    val key = Modifier.width(if (onNotes != null) 48.dp else 56.dp).fillMaxHeight()
+    Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(if (onNotes != null) 8.dp else 10.dp)) {
         RemoteKey(
             Modifier.weight(1f).fillMaxHeight(),
             shape = shape,
@@ -135,10 +138,15 @@ fun RemoteTopRow(
                 }
             }
         }
-        RemoteKey(Modifier.width(56.dp).fillMaxHeight(), shape = shape, color = Jff.surface, pressedColor = Jff.raised, onClick = onOverview) {
+        RemoteKey(key, shape = shape, color = Jff.surface, pressedColor = Jff.raised, onClick = onOverview) {
             TablerIcon(Tabler.LayoutDashboard, color = Jff.accent, name = "Overview")
         }
-        RemoteKey(Modifier.width(56.dp).fillMaxHeight(), shape = shape, color = Jff.surface, pressedColor = Jff.raised, onClick = onSettings) {
+        if (onNotes != null) {
+            RemoteKey(key, shape = shape, color = Jff.surface, pressedColor = Jff.raised, onClick = onNotes) {
+                TablerIcon(Tabler.Note, name = "Notes")
+            }
+        }
+        RemoteKey(key, shape = shape, color = Jff.surface, pressedColor = Jff.raised, onClick = onSettings) {
             TablerIcon(Tabler.AdjustmentsHorizontal, 22.dp, name = "Settings")
         }
     }

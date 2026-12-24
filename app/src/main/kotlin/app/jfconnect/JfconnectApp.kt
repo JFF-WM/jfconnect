@@ -31,6 +31,13 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var client: RemoteClient
         private set
 
+    /** jfshell's notes, kept on this phone too. */
+    lateinit var notes: NotesRepo
+        private set
+
+    /** The note that just went to the trash, while it can be taken back. */
+    val trashedNote = MutableStateFlow<String?>(null)
+
     /** Tracks the outbound local IP, MAC address, and transport used to connect to the PC. */
     lateinit var connectionTracker: ConnectionTracker
         private set
@@ -121,6 +128,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
             prefs.savePcTheme(json)
             pcTheme.value = json?.let(PcTheme::parse)
         }
+        notes = NotesRepo(scope, filesDir, api::syncNotes)
+        notes.open(settings.value.pin)
+        client.onNotes = notes::onPcChange
         windows = WindowStream(scope, sockets) { settings.value }
         // its own socket: the windows screen opens and closes `windows` at will
         autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)
@@ -131,6 +141,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         // Wi-Fi power save off while the PC is connected (pointer lag experiment, see LowLatency.kt)
         val wifi = WifiLatencyLock(this)
         scope.launch { client.link.collect { wifi.set(it is Link.Connected) } }
+        // what was written without the PC
+        scope.launch {
+            client.link.collect { if (it is Link.Connected && notes.state.value.waiting > 0) notes.syncSoon(0) }
+        }
     }
 
     /** The plain client the pairing request starts from; it pins the QR's fingerprint itself. */
@@ -176,6 +190,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         prefs.save(s)
         settings.value = s
         useBridge(s)
+        notes.open(s.pin)
         connectionTracker.refreshFromSettings()
         client.start(s)
     }

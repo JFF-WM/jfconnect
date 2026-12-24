@@ -122,6 +122,12 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         call(Request.Builder().url(settings().baseUrl + "/api/phone_notification").post(body).build(), quick)
     }
 
+    /** The phone's changes to the notes, for what is new on the PC (see [NotesRepo]). */
+    suspend fun syncNotes(body: String): String =
+        call(Request.Builder().url(settings().baseUrl + "/api/notes/sync").post(body.toRequestBody("application/json".toMediaType())).build(), quick)
+
+    fun noteImageUrl(name: String): String = settings().baseUrl + "/api/notes/images/" + android.net.Uri.encode(name)
+
     suspend fun launchApp(command: String) {
         val body = JSONObject().put("command", command).toString()
             .toRequestBody("application/json".toMediaType())

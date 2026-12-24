@@ -49,8 +49,8 @@ class JffTrip(val totalMs: Double, val serverMs: Double?, val error: String?)
 
 private const val LOST = Long.MIN_VALUE
 
-/** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server, whether it takes `window_touch`, and Send to phone. */
-data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3, val directTouch: Boolean = false, val phoneScreen: Boolean = false)
+/** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server, whether it takes `window_touch`, Send to phone, and syncs notes. */
+data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3, val directTouch: Boolean = false, val phoneScreen: Boolean = false, val notes: Boolean = false)
 
 /**
  * The /ws websocket of the jfremote server: every command is `{"command": ..., "args": [...]}`.
@@ -130,6 +130,10 @@ class RemoteClient(
     /** Told the PC's theme on every connect and when it changes, null when the PC's jff config has none. */
     @Volatile
     var onTheme: (JSONObject?) -> Unit = {}
+
+    /** Told the number of the last change of the notes, on every connect and when one changes. */
+    @Volatile
+    var onNotes: (Long) -> Unit = {}
 
     /** False when the message could not be queued (not connected, or too big). */
     fun send(command: String, vararg args: Any): Boolean {
@@ -327,9 +331,11 @@ class RemoteClient(
                         scrollSteps = if (steps <= 0) old.scrollSteps else steps,
                         directTouch = value.optBoolean("window_touch", false),
                         phoneScreen = value.optBoolean("phone_screen", false),
+                        notes = value.optBoolean("notes", false),
                     )
                 }
                 value.has("theme") -> onTheme(value.optJSONObject("theme"))
+                value.has("notes") -> onNotes(value.optLong("notes"))
                 value.has("pong") -> {
                     val sentNs = value.optLong("pong", 0L)
                     if (sentNs != 0L) {

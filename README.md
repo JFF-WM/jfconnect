@@ -97,6 +97,15 @@ it moves the pointer sideways, tipping it moves it up and down. While it is on, 
 (up = left, down = right) and a finger on the touch area freezes the pointer, so tapping does not shake
 the cursor. The switch is remembered until you turn it off. While it is on, one finger dragging up or down on the touch area scrolls (a tap still clicks). Sensitivity is in Settings. It uses the same `move_cursor` / `get_cursor_position` commands as the touch area.
 
+## Notes
+
+The notes button of the remote screen shows the notes of jfshell's Notes plugin: what reminds next with its
+countdown, the list to tick, and every note as a tile. **What's on your mind?** at the bottom becomes a task or
+a note. All of it works without the PC: the phone keeps its own copy, and sends what changed when the PC is
+back. A text changed on both sides is merged by line, or both versions stay. The PC tells the app about its own
+changes while it is connected. It needs a jfremote with `/api/notes/sync` and a jfshell whose notes have uids.
+The phone does not remind you by itself yet, and a note over 20,000 letters can only be read.
+
 ## Bluetooth connection
 
 Settings → "Connection to the PC" → Bluetooth reaches the PC over a Bluetooth link instead of its IP address (no shared Wi-Fi needed). The app keeps speaking https/wss to a small bridge on the phone itself (`127.0.0.1`), which pipes each connection over its own Bluetooth serial link (RFCOMM) to jfremote. TLS runs end to end through it and the app still trusts only the pinned certificate, so the pairing code, the token and everything else work as on the network.

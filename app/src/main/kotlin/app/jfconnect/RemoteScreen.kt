@@ -44,9 +44,11 @@ import kotlinx.coroutines.delay
 private const val SENTINEL = "​"
 
 @Composable
-fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, onSettings: () -> Unit) {
+fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, onNotes: () -> Unit, onSettings: () -> Unit) {
     val client = app.client
     val settings by app.settings.collectAsState()
+    val serverConfig by client.serverConfig.collectAsState()
+    val notes by app.notes.state.collectAsState()
     val link by client.link.collectAsState()
     val mirrorState by app.mirror.state.collectAsState()
     val castContext = LocalContext.current
@@ -192,6 +194,8 @@ fun RemoteScreen(app: JfconnectApp, onMenu: () -> Unit, onWindows: () -> Unit, o
                 iconUrl = { app.api.appIconUrl(it) },
                 onWindows = onWindows,
                 onOverview = { client.send("overview") },
+                // also without the PC, once it has synced
+                onNotes = onNotes.takeIf { serverConfig.notes || notes.synced },
                 onRetry = { client.start(settings) },
                 onSettings = onSettings,
             )
