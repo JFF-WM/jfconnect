@@ -124,7 +124,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
             })
             .build()
 
-        // /api/steam asks the Steam store once per game, so it can take a while
+        // /api/games reads every store of the PC, on a slow disk that can take a while
         api = Api(http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()) { settings.value }
         val sockets = http.newBuilder().socketFactory(NoDelayFactory()).pingInterval(20, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
         client = RemoteClient(scope, sockets, connectionTracker) { phoneName(this) }
@@ -203,9 +203,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
 
     private fun useBridge(s: Settings) = bridge.use(if (s.bluetooth) s.btAddress else null)
 
-    // the PC's own icons go through the pinned client, menu and Steam pictures through the normal one
+    // the PC's own icons go through the pinned client, menu icons and game covers through the normal one
     // image hosts such as Wikimedia refuse OkHttp's default User-Agent with a 403, so the menu icons
-    // (and Steam pictures) are asked for with a descriptive one
+    // (and covers) are asked for with a descriptive one
     private fun imageHostClient(): OkHttpClient = plain.newBuilder()
         .addInterceptor(Interceptor { chain ->
             chain.proceed(chain.request().newBuilder().header("User-Agent", "jfconnect/1.0 (Android)").build())

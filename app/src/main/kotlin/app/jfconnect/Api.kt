@@ -16,7 +16,23 @@ class MenuOffException(message: String) : IllegalStateException(message)
 
 data class MenuCard(val name: String, val icon: String, val url: String)
 data class AppEntry(val name: String, val command: String, val icon: String)
-data class SteamGame(val name: String, val appId: String, val imageUrl: String?)
+
+/**
+ * An installed game of the PC, from any store. [cover] is a portrait picture, [icon] what an application
+ * has instead. [lastPlayed] is in seconds since 1970, 0 when nobody knows.
+ */
+data class LibraryGame(
+    val id: String,
+    val name: String,
+    val store: String,
+    val cover: String?,
+    val icon: String?,
+    val lastPlayed: Long,
+    val minutes: Int,
+    /** It has a window on the PC, often a frozen one: playing it goes on where it was left. */
+    val running: Boolean,
+)
+
 data class Script(val filename: String, val label: String)
 
 /** A monitor jff knows: lit, or connected but switched off (then it has no size). */
@@ -54,13 +70,24 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         AppEntry(it.getString("name"), it.getString("command"), it.optString("icon"))
     }
 
-    suspend fun steam(): List<SteamGame> = getArray("/api/steam").map {
-        SteamGame(
-            it.getString("name"),
-            it.getString("appid"),
-            if (it.isNull("image_url")) null else it.getString("image_url"),
+    /** The games installed on the PC: the running ones first, then those played last. */
+    suspend fun games(): List<LibraryGame> = getArray("/api/games").map {
+        fun url(key: String) = if (it.isNull(key)) null else it.optString(key).ifBlank { null }?.let { path -> absolute(path) }
+        LibraryGame(
+            id = it.getString("id"),
+            name = it.getString("name"),
+            store = it.optString("store"),
+            cover = url("cover"),
+            icon = url("icon"),
+            lastPlayed = it.optLong("last_played"),
+            minutes = it.optInt("minutes"),
+            running = it.optBoolean("running"),
         )
-    }
+    }.sortedWith(
+        compareByDescending<LibraryGame> { it.running }
+            .thenByDescending { it.lastPlayed }
+            .thenBy { it.name.lowercase() },
+    )
 
     suspend fun scripts(): List<Script> = getArray("/scripts").map {
         Script(it.getString("filename"), it.optString("label", it.getString("filename")))

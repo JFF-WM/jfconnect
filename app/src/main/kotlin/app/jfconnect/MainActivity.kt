@@ -305,7 +305,7 @@ private fun Root(app: JfconnectApp) {
     LaunchedEffect(Unit) {
         app.autoPlay.launches.collect { id ->
             val route = nav.currentDestination?.route.orEmpty()
-            if (route.startsWith("game/") || route.startsWith("view/") || route.startsWith("phone/")) return@collect
+            if (route.startsWith("game/") || route.startsWith("play/") || route.startsWith("view/") || route.startsWith("phone/")) return@collect
             nav.navigate("game/$id")
         }
     }
@@ -392,7 +392,7 @@ private fun Root(app: JfconnectApp) {
                     app,
                     onBack = { nav.popBackStack() },
                     onApps = { nav.navigate("apps") },
-                    onSteam = { nav.navigate("steam") },
+                    onGames = { nav.navigate("games") },
                     onCommands = { nav.navigate("commands") },
                     onMonitors = { nav.navigate("monitors") },
                     onClipboard = { nav.navigate("clipboard") },
@@ -401,7 +401,16 @@ private fun Root(app: JfconnectApp) {
             composable("apps") {
                 AppsScreen(app, onBack = { nav.popBackStack() }, onLaunched = { nav.popBackStack("remote", false) })
             }
-            composable("steam") { SteamScreen(app, onBack = { nav.popBackStack() }) }
+            composable("games") {
+                GamesScreen(app, onBack = { nav.popBackStack() }, onPlay = { game -> nav.navigate("play/${game.id}") })
+            }
+            composable("play/{gameId}") { entry ->
+                val gameId = entry.arguments?.getString("gameId") ?: return@composable
+                JffTheme(dark = true, pc = pcTheme) {
+                    // the game may end by itself just when Exit is tapped
+                    GameScreen(app, windowId = null, gameId = gameId, onBack = { nav.popBackStack("games", false) })
+                }
+            }
             composable("commands") { CommandsScreen(app, onBack = { nav.popBackStack() }) }
             composable("monitors") { MonitorsScreen(app, onBack = { nav.popBackStack() }) }
             composable("clipboard") { ClipboardScreen(app, onBack = { nav.popBackStack() }) }

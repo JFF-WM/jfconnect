@@ -33,6 +33,12 @@ sealed interface GameState {
     /** Frames are being decoded; the picture is [width] x [height]. */
     data class Playing(val width: Int, val height: Int, val encoder: String?) : GameState
     data class Failed(val reason: String, val retryable: Boolean) : GameState
+
+    /** A game of the library that has no window yet, or none any more. */
+    data class Waiting(val name: String) : GameState
+
+    /** The game was closed. */
+    data object Ended : GameState
 }
 
 /**
@@ -45,6 +51,9 @@ sealed interface GameState {
  * the first keyframe (it carries SPS + PPS) and again when the picture changes size. After a frame
  * that cannot be given to the decoder nothing can be shown until a keyframe, so one is asked for
  * (the text `keyframe`); when none comes the whole stream is asked for again.
+ *
+ * `/ws/play/<game>` is the same for a game of the library: jfremote starts it and sends whichever of
+ * its windows is in front, so the launcher first and then the game.
  */
 class GameStream(
     private val scope: CoroutineScope,
@@ -60,9 +69,17 @@ class GameStream(
     private var retry: Job? = null
     private var watchdog: Job? = null
 
-    private var windowId = 0
+    private val _window = MutableStateFlow<Int?>(null)
+
+    /** The window of a library game that is shown now. */
+    val window: StateFlow<Int?> = _window.asStateFlow()
+
     private var surface: Surface? = null
-    private var query = ""
+    private var path = ""
+
+    /** No window to show yet: the pictures take as long as the game does. */
+    @Volatile
+    private var waiting = false
 
     // only touched by the websocket's reader thread (and by [teardown] once that thread is gone)
     private var codec: MediaCodec? = null
@@ -88,17 +105,39 @@ class GameStream(
      */
     @Synchronized
     fun start(windowId: Int, surface: Surface, boxW: Int, boxH: Int, fps: Int, bitrateKbps: Int, phoneScale: Float? = null, phoneFull: Boolean = false) {
+        open(
+            surface,
+            "/ws/game/$windowId?w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps" +
+                (phoneScale?.let { "&phone_scale=$it" } ?: "") + (if (phoneFull) "&phone_full=1" else ""),
+        )
+    }
+
+    /** Plays a game of the library on a monitor of its own on the PC, [boxW] x [boxH]. */
+    @Synchronized
+    fun play(gameId: String, surface: Surface, boxW: Int, boxH: Int, fps: Int, bitrateKbps: Int, freeze: Boolean) {
+        open(
+            surface,
+            "/ws/play/$gameId?w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps&freeze=${if (freeze) 1 else 0}",
+        )
+    }
+
+    private fun open(surface: Surface, path: String) {
         stopLocked()
-        this.windowId = windowId
         this.surface = surface
-        this.query = "w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps" + (phoneScale?.let { "&phone_scale=$it" } ?: "") +
-            (if (phoneFull) "&phone_full=1" else "")
+        this.path = path
         wanted = true
         connect()
     }
 
     @Synchronized
     fun stop() = stopLocked()
+
+    /** The person is done with the library game: the PC need not wait for this phone to come back. */
+    @Synchronized
+    fun leave() {
+        socket?.send("leave")
+        stopLocked()
+    }
 
     private fun stopLocked() {
         wanted = false
@@ -109,6 +148,8 @@ class GameStream(
         socket = null
         teardown()
         surface = null
+        waiting = false
+        _window.value = null
         _state.value = GameState.Idle
     }
 
@@ -124,11 +165,12 @@ class GameStream(
         }
         _state.value = GameState.Connecting
         fatal = null
+        waiting = false
         needKey = true
         needKeySince = now()
         try {
             val request = Request.Builder()
-                .url(s.wsUrl("/ws/game/$windowId?$query"))
+                .url(s.wsUrl(path))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -146,7 +188,7 @@ class GameStream(
                 delay(ASK_KEY_MS)
                 synchronized(this@GameStream) {
                     if (gen != generation || !wanted) return@launch
-                    if (socket == null || !needKey) return@synchronized
+                    if (socket == null || !needKey || waiting) return@synchronized
                     // the first picture may take longer: the PC starts an encoder and moves the window
                     val patience = if (codec != null) 3000 else 6000
                     if (now() - needKeySince > patience) {
@@ -306,6 +348,16 @@ class GameStream(
         } catch (e: JSONException) {
             return
         }
+        if (json.has("waiting")) synchronized(this) {
+            waiting = true
+            _window.value = null
+            _state.value = GameState.Waiting(json.optString("waiting"))
+        }
+        json.optJSONObject("window")?.let { shown -> _window.value = shown.optInt("id") }
+        if (json.optBoolean("ended")) synchronized(this) {
+            stopLocked()
+            _state.value = GameState.Ended
+        }
         json.optString("error").takeIf { it.isNotEmpty() }?.let { message ->
             // the window going away is worth another try, anything else (no encoder, private window) is not
             val again = message == "The window stream ended"
@@ -313,6 +365,12 @@ class GameStream(
             synchronized(this) { _state.value = GameState.Failed(message, retryable = again) }
         }
         json.optJSONObject("stream")?.let { info ->
+            synchronized(this) {
+                // another window has a stream of its own, it starts with a keyframe
+                waiting = false
+                needKey = true
+                needKeySince = now()
+            }
             val encoder = info.optString("encoder").takeIf { it.isNotEmpty() }
             val w = info.optInt("width")
             val h = info.optInt("height")
@@ -342,6 +400,7 @@ class GameStream(
             val reason = when {
                 linkError != null -> linkError
                 code == 401 -> "Unauthorized: pair this phone again"
+                code == 403 && path.startsWith("/ws/play/") -> "Allow the menu for this phone on the PC to play from the library"
                 code == 403 -> "This phone is not allowed to play (view-only)"
                 code == 429 -> "Too many failed attempts: try again later"
                 tls -> "The PC's certificate is not the one this phone was paired with: pair again"

@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -101,7 +102,7 @@ fun TopBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = 
     }
 }
 
-/** A tappable square with an icon and a label, used by the menu, apps and Steam grids. */
+/** A tappable square with an icon and a label, used by the menu and apps grids. */
 @Composable
 fun IconCard(
     label: String,
@@ -119,7 +120,8 @@ fun IconCard(
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            AsyncImage(
+            if (model is ImageVector) Icon(model, contentDescription = null, modifier = Modifier.size(iconSize.dp), tint = Jff.textDim)
+            else AsyncImage(
                 model = model,
                 contentDescription = null,
                 modifier = Modifier.size(iconSize.dp),

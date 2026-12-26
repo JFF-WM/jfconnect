@@ -160,6 +160,14 @@ fps, about 10 Mbit/s: `GAME_*` in `GameScreen.kt`). The on-screen pad and any ga
 phone go to the PC as a virtual gamepad. It vibrates with the game: the attached gamepad when it has motors, else the phone (Settings has a switch). Touching the picture touches the window on the PC at the same spot (`window_pointer`): the pointer follows the finger, a short tap clicks there, two fingers scroll, a short two-finger tap right-clicks (the *Touch on/off* button in the top bar switches this). With a jfremote that does not have `/ws/game` yet, the window
 is shown as the slower JPEG pictures of the windows screen.
 
+**Games.** Menu → *Games* lists the games installed on the PC, from Steam, Heroic, Lutris, Bottles, Faugus,
+the Epic launcher and the applications menu, the running and last played ones first. Tap one and jfremote
+starts it on a virtual monitor in the shape of the phone, and Gaming Mode shows its window in front: the
+launcher first, then the game. The PC's own screen stays free. Leaving freezes the game (Settings has the
+switch), and tapping it again continues it. Touching starts as *Touch: pointer*, for the launcher and the
+menus; switch to *Touch: camera* in the game. It needs the menu permission, a jfremote with `/ws/play` and a
+jff with `open-on`.
+
 **Direct touch.** *Touch: direct*, in Gaming Mode's touch button and in View mode's bar, sends your
 fingers to the window as real touches instead of moving the pointer: smooth two-finger scrolling, pinch,
 and the app on the PC decides what is a tap, a drag or a long press. View mode remembers the choice. An

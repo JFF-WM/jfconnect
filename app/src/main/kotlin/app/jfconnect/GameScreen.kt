@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,11 +58,14 @@ private const val GAME_MAX_H = 1080
 private const val GAME_FPS = 60
 private const val GAME_BITRATE_KBPS = 10_000
 
+/** Plays the window [windowId], or the game [gameId] of the library, which the PC starts. */
 @Composable
-fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
+fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val game by app.game.state.collectAsState()
+    val front by app.game.window.collectAsState()
+    val shown = windowId ?: front
     val muted by app.audio.muted.collectAsState()
     val audioError by app.audio.error.collectAsState()
     val frames by app.windows.frames.collectAsState()
@@ -69,14 +73,17 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     // what touching the picture does: turn the camera (relative mouse motion, what a game that locks
     // the pointer understands), put the PC's pointer where the finger is (menus), put the fingers
     // themselves on the window, or nothing
-    var touchMode by remember { mutableStateOf(TouchMode.Camera) }
+    var touchMode by remember { mutableStateOf(if (gameId != null) TouchMode.Pointer else TouchMode.Camera) }
     val serverConfig by app.client.serverConfig.collectAsState()
     // the top bar folded into a handle in the corner
     var barHidden by remember { mutableStateOf(false) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
     // away stops the stream, and that must not bring the surface (and the 404) back.
     var fallback by remember { mutableStateOf(false) }
-    LaunchedEffect(game) { if (game is GameState.Unsupported) fallback = true }
+    LaunchedEffect(game) {
+        if (game is GameState.Unsupported && windowId != null) fallback = true
+        if (game is GameState.Ended) onBack()
+    }
 
     var surface by remember { mutableStateOf<Surface?>(null) }
     // Android gives the same Surface object again after the app was in the background
@@ -85,6 +92,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     // the game leaves the PC's monitor for one of its own, the size of this phone; null until known
     var ownScreen by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(windowId) {
+        if (windowId == null) return@LaunchedEffect
         appId = try {
             app.api.windowAppId(windowId)
         } catch (e: CancellationException) {
@@ -96,13 +104,21 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     }
     LaunchedEffect(surface, surfaceCount, ownScreen) {
         val target = surface ?: return@LaunchedEffect
-        val own = ownScreen ?: return@LaunchedEffect
         val real = realScreen(context)
         val long = maxOf(real.x, real.y)
         val short = minOf(real.x, real.y)
+        // the phone's exact shape, or there would be bars again
+        val fit = (GAME_MAX_W / long.toFloat()).coerceAtMost(1f)
+        if (gameId != null) {
+            app.game.play(
+                gameId, target, (long * fit).toInt(), (short * fit).toInt(), GAME_FPS, GAME_BITRATE_KBPS,
+                freeze = app.settings.value.freezeOnLeave,
+            )
+            return@LaunchedEffect
+        }
+        val own = ownScreen ?: return@LaunchedEffect
+        if (windowId == null) return@LaunchedEffect
         if (own) {
-            // the phone's exact shape, or there would be bars again
-            val fit = (GAME_MAX_W / long.toFloat()).coerceAtMost(1f)
             app.game.start(
                 windowId, target, (long * fit).toInt(), (short * fit).toInt(), GAME_FPS, GAME_BITRATE_KBPS,
                 phoneScale = 1f, phoneFull = true,
@@ -115,7 +131,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
     }
 
     // Lock landscape + immersive fullscreen while Gaming Mode is open
-    DisposableEffect(windowId) {
+    DisposableEffect(windowId, gameId) {
         val activity = context as? Activity
         val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -126,19 +142,18 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
             }
         }
         app.gamingActive = true
-        app.audio.start(windowId)
 
         onDispose {
             app.gamingActive = false
             app.rumble.stop()
-            app.game.stop()
+            if (gameId != null) app.game.leave() else app.game.stop()
             app.audio.stop()
             app.client.send("gamepad_reset")
             // before the freeze: a frozen game does not follow
             if (ownScreen == true) app.client.send("phone_screen_end")
             // the game stops using the CPU, GPU and sound while nobody plays it. Playing it again
             // thaws it: the `focus` below makes jff thaw a frozen window first.
-            if (app.settings.value.freezeOnLeave) app.client.send("window_freeze", windowId, true)
+            if (windowId != null && app.settings.value.freezeOnLeave) app.client.send("window_freeze", windowId, true)
             activity?.requestedOrientation = prevOrientation
             activity?.window?.let { win ->
                 WindowCompat.getInsetsController(win, view).show(WindowInsetsCompat.Type.systemBars())
@@ -146,18 +161,21 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         }
     }
 
+    // a launcher and its game are two windows
+    LaunchedEffect(shown) { if (shown != null) app.audio.start(shown) else app.audio.stop() }
+
     // The JPEG pictures only run when the H.264 stream is not there
     DisposableEffect(fallback) {
         if (fallback) {
             app.windows.open(boxW = 1280, boxH = 720, fps = 30, owner = "game")
-            app.windows.setVisible(listOf(windowId), owner = "game")
+            app.windows.setVisible(listOfNotNull(windowId), owner = "game")
         }
         onDispose { if (fallback) app.windows.close(owner = "game") }
     }
 
     // Focus the game window on the PC when entering Gaming Mode (on its own screen jfremote does it)
     LaunchedEffect(windowId, ownScreen) {
-        if (ownScreen == false) runCatching { app.api.focusWindow(windowId) }
+        if (windowId != null && ownScreen == false) runCatching { app.api.focusWindow(windowId) }
     }
 
     Box(
@@ -206,6 +224,20 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
                 is GameState.Playing -> {}
+                is GameState.Waiting -> Column(
+                    // over the last picture of the window that closed
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                    Text("Starting ${state.name}", color = MaterialTheme.colorScheme.onBackground)
+                }
+                is GameState.Unsupported -> Text(
+                    text = "Update jfremote on the PC to play from the library",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.align(Alignment.Center),
+                )
                 else -> Text(
                     text = "Waiting for window stream...",
                     color = MaterialTheme.colorScheme.onBackground,
@@ -215,7 +247,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         } else {
             val link by app.windows.link.collectAsState()
             val error by app.windows.error.collectAsState()
-            val frame = frames[windowId]
+            val frame = windowId?.let { frames[it] }
             if (frame != null) {
                 Image(
                     bitmap = frame,
@@ -250,17 +282,17 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
         if (touchMode == TouchMode.Camera) {
             val settings by app.settings.collectAsState()
             CameraTouchLayer(app.client, settings.cameraSensitivity, Modifier.fillMaxSize())
-        } else if (touchMode != TouchMode.Off) {
+        } else if (touchMode != TouchMode.Off && shown != null) {
             // the picture is letterboxed inside the screen: the touch maps onto the picture, not the screen
             val aspect = if (fallback) {
-                frames[windowId]?.let { it.width.toFloat() / it.height }
+                windowId?.let { frames[it] }?.let { it.width.toFloat() / it.height }
             } else {
                 (game as? GameState.Playing)?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
             }
             if (touchMode == TouchMode.Direct && serverConfig.directTouch) {
-                DirectTouchLayer(app.client, windowId, aspect, Modifier.fillMaxSize())
+                DirectTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize())
             } else {
-                WindowTouchLayer(app.client, windowId, aspect, Modifier.fillMaxSize())
+                WindowTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize())
             }
         }
 

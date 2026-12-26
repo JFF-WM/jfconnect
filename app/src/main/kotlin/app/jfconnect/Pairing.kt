@@ -85,7 +85,7 @@ fun pinnedClient(base: OkHttpClient, pin: () -> String): OkHttpClient {
         .build()
 }
 
-/** Sends the PC's own address to [ours] and everything else (menu icons, Steam images) to [other]. */
+/** Sends the PC's own address to [ours] and everything else (menu icons, game covers) to [other]. */
 class SplitCalls(
     private val ours: OkHttpClient,
     private val other: OkHttpClient,

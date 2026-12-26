@@ -1,15 +1,12 @@
 package app.jfconnect
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -28,19 +25,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /** What a screen got from the server: still loading, a list, or the reason it failed. */
-private sealed interface Loaded<out T> {
+internal sealed interface Loaded<out T> {
     data object Loading : Loaded<Nothing>
     data class Ok<T>(val value: T) : Loaded<T>
     data class Err(val message: String) : Loaded<Nothing>
 }
 
 @Composable
-private fun <T> LoadedBox(state: Loaded<List<T>>, content: @Composable (List<T>) -> Unit) {
+internal fun <T> LoadedBox(state: Loaded<List<T>>, content: @Composable (List<T>) -> Unit) {
     when (state) {
         Loaded.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -52,7 +48,7 @@ private fun <T> LoadedBox(state: Loaded<List<T>>, content: @Composable (List<T>)
     }
 }
 
-private suspend fun <T> load(block: suspend () -> List<T>): Loaded<List<T>> =
+internal suspend fun <T> load(block: suspend () -> List<T>): Loaded<List<T>> =
     try {
         Loaded.Ok(block())
     } catch (e: Exception) {
@@ -64,7 +60,7 @@ fun MenuScreen(
     app: JfconnectApp,
     onBack: () -> Unit,
     onApps: () -> Unit,
-    onSteam: () -> Unit,
+    onGames: () -> Unit,
     onCommands: () -> Unit,
     onMonitors: () -> Unit,
     onClipboard: () -> Unit,
@@ -106,6 +102,9 @@ fun MenuScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             item {
+                IconCard("Games", Tabler.DeviceGamepad, onClick = onGames)
+            }
+            item {
                 IconCard("Applications Menu", "file:///android_asset/icons/menu.svg", onClick = onApps)
             }
             item {
@@ -119,10 +118,9 @@ fun MenuScreen(
                 is Loaded.Err -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                     Text(state.message, color = MaterialTheme.colorScheme.error)
                 }
-                is Loaded.Ok -> items(state.value) { card ->
+                is Loaded.Ok -> items(state.value.filter { it.url != "/steam" }) { card -> // now in Games
                     IconCard(card.name, app.api.absolute(card.icon)) {
                         when {
-                            card.url == "/steam" -> onSteam()
                             card.url == "/commands" -> onCommands()
                             card.url == "/apps" -> onApps()
                             card.url.startsWith("http") -> {
@@ -180,58 +178,4 @@ fun AppsScreen(app: JfconnectApp, onBack: () -> Unit, onLaunched: () -> Unit) {
             }
         }
     }
-}
-
-@Composable
-fun SteamScreen(app: JfconnectApp, onBack: () -> Unit) {
-    val settings by app.settings.collectAsState()
-    var games by remember { mutableStateOf<Loaded<List<SteamGame>>>(Loaded.Loading) }
-
-    LaunchedEffect(settings) { games = load { app.api.steam() } }
-
-    Column(Modifier.fillMaxSize()) {
-        TopBar("Steam", onBack) {
-            AssetIcon("app/fullscreen.svg", Modifier.size(40.dp).clickable { app.client.send("set_fullscreen") })
-        }
-        LoadedBox(games) { all ->
-            if (all.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No Steam games found") }
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(160.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(all, key = { it.appId }) { game ->
-                    // the store header images are 460x215
-                    if (game.imageUrl != null) {
-                        coil.compose.AsyncImage(
-                            model = game.imageUrl,
-                            contentDescription = game.name,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(460f / 215f)
-                                .clip16()
-                                .clickable { openGame(app, game) },
-                        )
-                    } else {
-                        IconCard(game.name, null, modifier = Modifier.aspectRatio(460f / 215f)) {
-                            openGame(app, game)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun Modifier.clip16() =
-    this.then(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)))
-
-// the server closes the focused window first, like the web UI did
-private fun openGame(app: JfconnectApp, game: SteamGame) {
-    app.client.send("open_steam_game", game.appId)
-    app.client.say("Launching ${game.name}")
 }
