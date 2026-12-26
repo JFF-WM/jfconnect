@@ -135,6 +135,10 @@ class RemoteClient(
     @Volatile
     var onNotes: (Long) -> Unit = {}
 
+    /** Told how the virtual gamepad vibrates: the heavy and the light motor (0 to 255), and for how many ms. */
+    @Volatile
+    var onRumble: (Int, Int, Long) -> Unit = { _, _, _ -> }
+
     /** False when the message could not be queued (not connected, or too big). */
     fun send(command: String, vararg args: Any): Boolean {
         val msg = JSONObject().put("command", command)
@@ -336,6 +340,7 @@ class RemoteClient(
                 }
                 value.has("theme") -> onTheme(value.optJSONObject("theme"))
                 value.has("notes") -> onNotes(value.optLong("notes"))
+                value.has("rumble") -> value.optJSONArray("rumble")?.let { onRumble(it.optInt(0), it.optInt(1), it.optLong(2)) }
                 value.has("pong") -> {
                     val sentNs = value.optLong("pong", 0L)
                     if (sentNs != 0L) {

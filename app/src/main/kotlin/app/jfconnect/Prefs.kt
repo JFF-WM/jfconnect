@@ -33,6 +33,8 @@ data class Settings(
     val cameraSensitivity: Float = 3.5f,
     /** Freeze the game (the PC's `toggle-freeze`) when Gaming Mode is left, playing it again thaws it. */
     val freezeOnLeave: Boolean = true,
+    /** Vibrate with the game in Gaming Mode (see [Rumble]). */
+    val rumble: Boolean = true,
     /** The air mouse switch on the remote screen: stays as the user left it until they switch it off. */
     val airEnabled: Boolean = false,
     /** The app's colours: "pc", "dark", "light" or "system" (see [THEMES]). */
@@ -88,6 +90,7 @@ class Prefs(context: Context) {
         airSensitivity = sp.getInt("air_sensitivity", 2500),
         cameraSensitivity = sp.getFloat("camera_sensitivity", 3.5f).takeIf { it in CAMERA_SENSITIVITY_RANGE } ?: 3.5f,
         freezeOnLeave = sp.getBoolean("freeze_on_leave", true),
+        rumble = sp.getBoolean("rumble", true),
         airEnabled = sp.getBoolean("air_enabled", false),
         theme = sp.getString("theme_choice", null)?.takeIf { id -> THEMES.any { it.first == id } } ?: "pc",
         viewDirectTouch = sp.getBoolean("view_direct_touch", false),
@@ -113,6 +116,7 @@ class Prefs(context: Context) {
         putInt("air_sensitivity", s.airSensitivity)
         putFloat("camera_sensitivity", s.cameraSensitivity)
         putBoolean("freeze_on_leave", s.freezeOnLeave)
+        putBoolean("rumble", s.rumble)
         putBoolean("air_enabled", s.airEnabled)
         putString("theme_choice", s.theme)
         putBoolean("view_direct_touch", s.viewDirectTouch)

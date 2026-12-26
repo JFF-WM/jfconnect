@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- casting the phone's screen to the PC (MirrorService): a foreground service of the media projection type -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

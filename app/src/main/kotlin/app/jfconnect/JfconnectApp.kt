@@ -62,6 +62,10 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var audio: AudioStream
         private set
 
+    /** Gaming Mode's vibration. */
+    lateinit var rumble: Rumble
+        private set
+
     /** Casts the phone's screen to the PC as a window (see ScreenMirror). */
     lateinit var mirror: ScreenMirror
         private set
@@ -131,6 +135,8 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         notes = NotesRepo(scope, filesDir, api::syncNotes)
         notes.open(settings.value.pin)
         client.onNotes = notes::onPcChange
+        rumble = Rumble(this)
+        client.onRumble = { strong, weak, ms -> if (gamingActive && settings.value.rumble) rumble.play(strong, weak, ms) }
         windows = WindowStream(scope, sockets) { settings.value }
         // its own socket: the windows screen opens and closes `windows` at will
         autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)

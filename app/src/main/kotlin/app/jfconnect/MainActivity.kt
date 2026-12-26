@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (app.gamingActive && isGamepadSource(event.source)) {
+            app.rumble.pad = event.deviceId
             val btn = mapGamepadButton(event.keyCode)
             if (btn != null) {
                 if (event.repeatCount == 0 &&
@@ -212,6 +213,7 @@ class MainActivity : ComponentActivity() {
 
     /** Remembers how wide each new touch is, so view mode can tell a thin pen tip from a finger. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) app.rumble.pad = null
         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             val major = event.getTouchMajor(event.actionIndex)
             LastTouch.mm = if (major > 0f) major / resources.displayMetrics.density * 25.4f / 160f else 0f
@@ -224,6 +226,7 @@ class MainActivity : ComponentActivity() {
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             event.action == MotionEvent.ACTION_MOVE
         ) {
+            app.rumble.pad = event.deviceId
             fun stick(axis: Int): Int {
                 val v = event.getAxisValue(axis)
                 val clean = if (abs(v) < 0.08f) 0f else v.coerceIn(-1f, 1f)

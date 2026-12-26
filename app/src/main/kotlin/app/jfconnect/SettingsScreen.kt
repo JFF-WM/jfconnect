@@ -145,6 +145,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var air by remember { mutableStateOf(saved.airSensitivity.toFloat()) }
     var camera by remember { mutableStateOf(saved.cameraSensitivity) }
     var freezeOnLeave by remember { mutableStateOf(saved.freezeOnLeave) }
+    var rumble by remember { mutableStateOf(saved.rumble) }
     var dragModifier by remember { mutableStateOf(saved.dragModifier) }
     var uploadFolder by remember { mutableStateOf(saved.uploadFolder) }
     var scaleOn by remember { mutableStateOf(saved.outputScale > 0) }
@@ -352,6 +353,10 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                 Text("Freeze the game when leaving Gaming Mode", Modifier.weight(1f))
                 Switch(checked = freezeOnLeave, onCheckedChange = { freezeOnLeave = it })
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Vibrate with the game in Gaming Mode", Modifier.weight(1f))
+                Switch(checked = rumble, onCheckedChange = { rumble = it })
+            }
             Text("Key held to drag windows (with the left button)")
             DRAG_MODIFIERS.forEach { (id, label) ->
                 Row(
@@ -553,6 +558,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                                 airSensitivity = air.toInt(),
                                 cameraSensitivity = camera,
                                 freezeOnLeave = freezeOnLeave,
+                                rumble = rumble,
                                 dragModifier = dragModifier,
                                 uploadFolder = uploadFolder.trim(),
                                 outputScale = if (scaleOn) outputScale.toDouble() else 0.0,

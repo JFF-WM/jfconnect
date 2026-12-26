@@ -130,6 +130,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int, onBack: () -> Unit) {
 
         onDispose {
             app.gamingActive = false
+            app.rumble.stop()
             app.game.stop()
             app.audio.stop()
             app.client.send("gamepad_reset")
