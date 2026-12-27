@@ -164,6 +164,12 @@ is shown as the slower JPEG pictures of the windows screen.
 PC's graphics card can encode it, with a jff and a jfremote new enough. Anything else is H.264, also when a
 decoder turns out not to work. Settings → *Video in Gaming Mode* picks one.
 
+**HDR.** With Settings → *HDR in Gaming Mode* (only there on a phone that shows HDR10 and decodes it in
+hardware) a game from the library gets a monitor on the PC that is HDR, as bright as the phone's screen, and
+comes as 10-bit H.265 or AV1. The game has to support HDR and have it on in its own settings. If the PC can't
+do it, or the phone's decoder fails, it is SDR as before. A Steam that is already running does not hand the
+game what it needs, see jfremote's README for the launch options.
+
 **On-screen pad.** With *Touch: sticks* the left stick is wherever the thumb lands on the left side, and
 dragging on the right side is the right stick. Tap a side twice and hold for L3 or R3. A thumb that holds
 L1, L2, R1 or R2 can slide off it and move the stick of its side while the button stays down, to aim while

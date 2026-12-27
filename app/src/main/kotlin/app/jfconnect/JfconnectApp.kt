@@ -140,7 +140,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         windows = WindowStream(scope, sockets) { settings.value }
         // its own socket: the windows screen opens and closes `windows` at will
         autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)
-        game = GameStream(scope, sockets) { settings.value }
+        game = GameStream(scope, sockets, { settings.value }, { hdrPeak(this) })
         audio = AudioStream(scope, sockets) { settings.value }
         mirror = ScreenMirror(this, sockets) { settings.value }
 

@@ -48,8 +48,8 @@ sealed interface GameState {
  *
  * Every websocket message is one jff frame: `[u32 len][u32 flags][u16 w][u16 h][u64 pts_us]` (big
  * endian, flag 1 = keyframe, 2 = end of stream) and the access unit. The phone names the formats it
- * decodes in hardware ([videoOrder]), the PC says in `stream` which one it took, and one that turns
- * out not to work here is not asked for again. The decoder is made on the first keyframe (it carries
+ * decodes in hardware ([videoOrder]) and how bright its HDR gets, the PC says in `stream` which one it
+ * took and whether it is HDR, and what turns out not to work here is not asked for again. The decoder is made on the first keyframe (it carries
  * the headers) and again when the picture changes size. After a frame that cannot be given to the
  * decoder nothing can be shown until a keyframe, so one is asked for (the text `keyframe`); when none
  * comes the whole stream is asked for again.
@@ -61,6 +61,7 @@ class GameStream(
     private val scope: CoroutineScope,
     private val http: OkHttpClient,
     private val settings: () -> Settings,
+    private val hdrPeak: () -> Int?,
 ) {
     private val _state = MutableStateFlow<GameState>(GameState.Idle)
     val state: StateFlow<GameState> = _state.asStateFlow()
@@ -88,9 +89,14 @@ class GameStream(
     private var codecW = 0
     private var codecH = 0
     private var codecVideo = VideoFormat.H264
+    private var codecHdr = false
 
     /** What the PC sends. */
     private var video = VideoFormat.H264
+    private var hdr = false
+
+    /** HDR did not play on this phone. */
+    private var noHdr = false
 
     /** Formats this phone claims to decode, and did not. */
     private val broken = mutableSetOf<VideoFormat>()
@@ -179,7 +185,7 @@ class GameStream(
         needKeySince = now()
         try {
             val request = Request.Builder()
-                .url(s.wsUrl(path + videoQuery(s.gameVideo)))
+                .url(s.wsUrl(path + videoQuery(s)))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -190,15 +196,21 @@ class GameStream(
     }
 
     /** Nothing when H.264 is all there is: that is what the PC sends then. */
-    private fun videoQuery(choice: String): String {
-        val order = videoOrder(choice, hardwareDecoders.keys - broken)
-        return if (order.size > 1) "&video=" + order.joinToString(",") { it.id } else ""
+    private fun videoQuery(s: Settings): String {
+        fun ask(order: List<VideoFormat>) = "&video=" + order.joinToString(",") { it.id }
+        val peak = if (s.gameHdr && !noHdr) hdrPeak() else null
+        if (peak != null) {
+            val order = videoOrder(s.gameVideo, hdrDecoders.keys - broken)
+            if (order.size > 1) return ask(order) + "&hdr=$peak"
+        }
+        val order = videoOrder(s.gameVideo, hardwareDecoders.keys - broken)
+        return if (order.size > 1) ask(order) else ""
     }
 
-    /** The decoder failed: anything but H.264 is given up, and the PC asked for another. */
+    /** The decoder failed: HDR is given up, then anything but H.264, and the PC asked for another. */
     private fun giveUpFormat(): Boolean {
         if (video == VideoFormat.H264 || !wanted || surface?.isValid != true) return false
-        broken += video
+        if (hdr) noHdr = true else broken += video
         connect()
         return true
     }
@@ -243,7 +255,7 @@ class GameStream(
     // ---- decoder ----------------------------------------------------------------------------------
 
     private fun ensureCodec(w: Int, h: Int): Boolean {
-        if (codec != null && codecW == w && codecH == h && codecVideo == video) return true
+        if (codec != null && codecW == w && codecH == h && codecVideo == video && codecHdr == hdr) return true
         teardown()
         val target = surface ?: return false
         if (!target.isValid) return false
@@ -254,14 +266,17 @@ class GameStream(
                     setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
                     setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
                 }
+                if (hdr) hdrPeak()?.let(::describeHdr)
             }
-            val c = hardwareDecoders[video]?.let(MediaCodec::createByCodecName) ?: MediaCodec.createDecoderByType(video.mime)
+            val decoders = if (hdr) hdrDecoders else hardwareDecoders
+            val c = decoders[video]?.let(MediaCodec::createByCodecName) ?: MediaCodec.createDecoderByType(video.mime)
             c.configure(format, target, null, 0)
             c.start()
             codec = c
             codecW = w
             codecH = h
             codecVideo = video
+            codecHdr = hdr
             unseen.set(0)
             renderThread = Thread({ drain(c) }, "jfconnect-game-render").apply { start() }
             true
@@ -398,6 +413,7 @@ class GameStream(
                 needKey = true
                 needKeySince = now()
                 video = VideoFormat.values().firstOrNull { it.id == info.optString("video") } ?: VideoFormat.H264
+                hdr = info.optBoolean("hdr")
             }
             val encoder = info.optString("encoder").takeIf { it.isNotEmpty() }
             val w = info.optInt("width")
