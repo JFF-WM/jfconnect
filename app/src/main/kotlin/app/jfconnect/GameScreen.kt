@@ -76,6 +76,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
     var showStats by remember { mutableStateOf(app.settings.value.gameStats) }
     // the top bar folded into a handle in the corner
     var barHidden by remember { mutableStateOf(false) }
+    var askClose by remember { mutableStateOf(false) }
+    var closed by remember { mutableStateOf(false) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
     // away stops the stream, and that must not bring the surface (and the 404) back.
     var fallback by remember { mutableStateOf(false) }
@@ -147,7 +149,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             if (ownScreen == true) app.client.send("phone_screen_end")
             // the game stops using the CPU, GPU and sound while nobody plays it. Playing it again
             // thaws it: the `focus` below makes jff thaw a frozen window first.
-            if (windowId != null && app.settings.value.freezeOnLeave) app.client.send("window_freeze", windowId, true)
+            if (windowId != null && !closed && app.settings.value.freezeOnLeave) app.client.send("window_freeze", windowId, true)
             activity?.requestedOrientation = prevOrientation
             activity?.window?.let { win ->
                 WindowCompat.getInsetsController(win, view).show(WindowInsetsCompat.Type.systemBars())
@@ -368,12 +370,27 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             }) {
                 Text(if (showStats) "Hide stats" else "Stats", color = Color.White)
             }
+            TextButton(onClick = { askClose = true }) {
+                Text("Close game", color = Color.White)
+            }
             TextButton(onClick = onBack) {
                 Text("Exit", color = Color.White)
             }
         }
 
         if (showControls) GamePad(app, floating = touch == TouchMode.Sticks)
+
+        if (askClose) {
+            CloseGame(
+                name = null,
+                close = { force -> if (gameId != null) app.api.closeGame(gameId, force) else app.api.closeWindow(windowId ?: 0, force) },
+                onClosed = {
+                    closed = true
+                    onBack()
+                },
+                onDismiss = { askClose = false },
+            )
+        }
 
         // between the shoulder buttons, under the bar
         if (showStats && !fallback) {

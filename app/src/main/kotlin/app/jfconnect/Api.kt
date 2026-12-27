@@ -134,6 +134,27 @@ class Api(private val http: OkHttpClient, private val settings: () -> Settings) 
         call(Request.Builder().url(settings().baseUrl + "/api/windows/$id/focus").post("".toRequestBody(null)).build())
     }
 
+    /** Closes a game of the library, [force] ends it without asking. Returns whether it is gone. */
+    suspend fun closeGame(id: String, force: Boolean): Boolean = close("/api/games/" + android.net.Uri.encode(id), force)
+
+    /** The same for any window. */
+    suspend fun closeWindow(id: Int, force: Boolean): Boolean = close("/api/windows/$id", force)
+
+    private suspend fun close(path: String, force: Boolean): Boolean {
+        val body = JSONObject().put("force", force).toString().toRequestBody("application/json".toMediaType())
+        val text = try {
+            call(Request.Builder().url(settings().baseUrl + path + "/close").post(body).build())
+        } catch (e: IllegalStateException) {
+            // an older jfremote does not know it
+            throw if (e.message == "Server answered 404") IllegalStateException("Update jfremote on the PC to close games from here") else e
+        }
+        return try {
+            JSONObject(text).getBoolean("closed")
+        } catch (e: JSONException) {
+            throw IllegalStateException("Unexpected reply from the server")
+        }
+    }
+
     /** Gives up fast: a PC that is off or away is not worth the 120 seconds the lists get. */
     private val quick by lazy {
         http.newBuilder()

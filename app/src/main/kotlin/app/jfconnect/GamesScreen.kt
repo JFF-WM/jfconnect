@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,13 +44,41 @@ fun GamesScreen(app: JfconnectApp, onBack: () -> Unit, onPlay: (LibraryGame) -> 
     var games by remember { mutableStateOf<Loaded<List<LibraryGame>>>(Loaded.Loading) }
     var query by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(settings) { games = load { app.api.games() } }
+    var closing by remember { mutableStateOf<LibraryGame?>(null) }
+    var changed by remember { mutableStateOf(0) }
 
+    LaunchedEffect(settings, changed) { games = load { app.api.games() } }
+
+    Box(Modifier.fillMaxSize()) {
+        GamesList(games, query, { query = it }, onBack, onPlay, onClose = { closing = it })
+        closing?.let { game ->
+            CloseGame(
+                game.name,
+                close = { force -> app.api.closeGame(game.id, force) },
+                onClosed = {
+                    closing = null
+                    changed++
+                },
+                onDismiss = { closing = null },
+            )
+        }
+    }
+}
+
+@Composable
+private fun GamesList(
+    games: Loaded<List<LibraryGame>>,
+    query: String,
+    onQuery: (String) -> Unit,
+    onBack: () -> Unit,
+    onPlay: (LibraryGame) -> Unit,
+    onClose: (LibraryGame) -> Unit,
+) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Games", onBack)
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = onQuery,
             placeholder = { Text("Search games") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -67,7 +97,7 @@ fun GamesScreen(app: JfconnectApp, onBack: () -> Unit, onPlay: (LibraryGame) -> 
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(shown, key = { it.id }) { game -> GameCard(game) { onPlay(game) } }
+                    items(shown, key = { it.id }) { game -> GameCard(game, onClick = { onPlay(game) }, onClose = { onClose(game) }) }
                 }
             }
         }
@@ -75,7 +105,7 @@ fun GamesScreen(app: JfconnectApp, onBack: () -> Unit, onPlay: (LibraryGame) -> 
 }
 
 @Composable
-private fun GameCard(game: LibraryGame, onClick: () -> Unit) {
+private fun GameCard(game: LibraryGame, onClick: () -> Unit, onClose: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
         Box(
             Modifier
@@ -117,6 +147,19 @@ private fun GameCard(game: LibraryGame, onClick: () -> Unit) {
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.primary)
                         .padding(vertical = 4.dp),
+                )
+                Text(
+                    "✕",
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clickable(onClickLabel = "Close ${game.name}", onClick = onClose)
+                        .padding(6.dp)
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(top = 5.dp),
                 )
             }
         }
