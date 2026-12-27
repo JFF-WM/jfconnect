@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 
 /** Size of the collapsed handle plus its margin: other overlays keep clear of this corner strip. */
 val OVERLAY_HANDLE_CLEARANCE = 44.dp
@@ -26,7 +27,8 @@ val OVERLAY_HANDLE_CLEARANCE = 44.dp
 /**
  * The floating bar of view mode and play mode. "Hide" folds it into a small round handle in the
  * top-right corner; tapping the handle brings the bar back. Drawn over the picture, so the whole
- * screen is the PC's window while it is folded.
+ * screen is the PC's window while it is folded. Above everything else there, the gamepad too: that takes
+ * the touches of the whole screen.
  */
 @Composable
 fun BoxScope.CollapsibleOverlayBar(
@@ -40,6 +42,7 @@ fun BoxScope.CollapsibleOverlayBar(
             color = Color.White,
             textAlign = TextAlign.Center,
             modifier = Modifier
+                .zIndex(1f)
                 .align(Alignment.TopEnd)
                 .padding(6.dp)
                 .size(32.dp)
@@ -51,6 +54,7 @@ fun BoxScope.CollapsibleOverlayBar(
     } else {
         Row(
             modifier = Modifier
+                .zIndex(1f)
                 .align(Alignment.TopCenter)
                 .padding(top = 8.dp)
                 .clip(RoundedCornerShape(20.dp))
