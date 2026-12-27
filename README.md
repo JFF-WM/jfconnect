@@ -164,6 +164,9 @@ is shown as the slower JPEG pictures of the windows screen.
 frames a second the phone's screen can show (90, 120, 144) and the bitrate, which otherwise follows from the
 two. A monitor made for the phone gets the same size and rate, so the game draws that many frames.
 
+**Controllers.** One that has no axes for the D-pad, L2 and R2 and sends them as buttons works too, and so does
+one whose Select and Start are Android's Back and Menu. A trigger that has both goes by its axis.
+
 **Sound.** It comes as Opus, 160 kbit/s for stereo. Settings → *Sound in Gaming Mode* has 5.1 and 7.1 too, for
 games from the library: jfremote gives the game a surround output of its own, and Android plays the channels on
 what is connected (spatial audio headphones, a TV) or mixes them down. An older jfremote sends stereo PCM.

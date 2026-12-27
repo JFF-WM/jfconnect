@@ -47,7 +47,8 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     private val app get() = application as JfconnectApp
 
-    private var lastAxes: IntArray? = null
+    /** By device id. */
+    private val controllers = mutableMapOf<Int, Controller>()
 
     // Bluetooth needs the "Nearby devices" permission: asked once when the app opens with it as the connection
     private var askedBluetooth = false
@@ -181,8 +182,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // what is let go meanwhile is not heard: they start anew
+        if (!app.gamingActive) controllers.clear()
         if (app.gamingActive && isGamepadSource(event.source)) {
             app.rumble.pad = event.deviceId
+            if (event.keyCode in Controller.KEYS) {
+                if (event.repeatCount == 0) sendAxes(controller(event.deviceId).key(event.keyCode, event.action == KeyEvent.ACTION_DOWN))
+                return true
+            }
             val btn = mapGamepadButton(event.keyCode)
             if (btn != null) {
                 if (event.repeatCount == 0 &&
@@ -222,6 +229,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!app.gamingActive) controllers.clear()
         if (app.gamingActive &&
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             event.action == MotionEvent.ACTION_MOVE
@@ -246,16 +254,16 @@ class MainActivity : ComponentActivity() {
                 event.getAxisValue(MotionEvent.AXIS_HAT_X).roundToInt().coerceIn(-1, 1),
                 event.getAxisValue(MotionEvent.AXIS_HAT_Y).roundToInt().coerceIn(-1, 1),
             )
-            if (!axes.contentEquals(lastAxes)) {
-                lastAxes = axes
-                app.client.send(
-                    "gamepad_state",
-                    axes[0], axes[1], axes[2], axes[3], axes[4], axes[5], axes[6], axes[7],
-                )
-            }
+            sendAxes(controller(event.deviceId).moved(axes))
             return true
         }
         return super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun controller(device: Int) = controllers.getOrPut(device) { Controller() }
+
+    private fun sendAxes(axes: IntArray?) {
+        if (axes != null) app.client.send("gamepad_state", *axes.toTypedArray())
     }
 
     private fun isGamepadSource(source: Int): Boolean =
@@ -271,6 +279,9 @@ class MainActivity : ComponentActivity() {
         KeyEvent.KEYCODE_BUTTON_R1 -> "BTN_TR"
         KeyEvent.KEYCODE_BUTTON_START -> "BTN_START"
         KeyEvent.KEYCODE_BUTTON_SELECT -> "BTN_SELECT"
+        // what some controllers send for these two; Back would leave the game
+        KeyEvent.KEYCODE_BACK -> "BTN_SELECT"
+        KeyEvent.KEYCODE_MENU -> "BTN_START"
         KeyEvent.KEYCODE_BUTTON_MODE -> "BTN_MODE"
         KeyEvent.KEYCODE_BUTTON_THUMBL -> "BTN_THUMBL"
         KeyEvent.KEYCODE_BUTTON_THUMBR -> "BTN_THUMBR"
