@@ -153,12 +153,16 @@ cards scrolled out of sight are not drawn. Nothing is asked of jff while the scr
 app is in the background. The server offers `/ws/windows` (list and pictures) and
 `POST /api/windows/<id>/focus`.
 
-**Gaming Mode.** *Play* on a window card opens that window full screen in landscape, as an H.264
+**Gaming Mode.** *Play* on a window card opens that window full screen in landscape, as a
 video stream: jff's `window-stream` (GPU VAAPI, x264 as the fallback), relayed by jfremote's
 `/ws/game/<id>` and decoded with `MediaCodec` in low-latency mode onto a `SurfaceView` (1080p at 60
 fps, about 10 Mbit/s: `GAME_*` in `GameScreen.kt`). The on-screen pad and any gamepad attached to the
 phone go to the PC as a virtual gamepad. It vibrates with the game: the attached gamepad when it has motors, else the phone (Settings has a switch). Touching the picture touches the window on the PC at the same spot (`window_pointer`): the pointer follows the finger, a short tap clicks there, two fingers scroll, a short two-finger tap right-clicks (the *Touch on/off* button in the top bar switches this). With a jfremote that does not have `/ws/game` yet, the window
 is shown as the slower JPEG pictures of the windows screen.
+
+**Video format.** The app asks for H.265 or AV1 when the phone decodes it in hardware, and gets it when the
+PC's graphics card can encode it, with a jff and a jfremote new enough. Anything else is H.264, also when a
+decoder turns out not to work. Settings → *Video in Gaming Mode* picks one.
 
 **On-screen pad.** With *Touch: sticks* the left stick is wherever the thumb lands on the left side, and
 dragging on the right side is the right stick. Tap a side twice and hold for L3 or R3. A thumb that holds

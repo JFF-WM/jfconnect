@@ -146,6 +146,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var camera by remember { mutableStateOf(saved.cameraSensitivity) }
     var freezeOnLeave by remember { mutableStateOf(saved.freezeOnLeave) }
     var rumble by remember { mutableStateOf(saved.rumble) }
+    var gameVideo by remember { mutableStateOf(saved.gameVideo) }
     var dragModifier by remember { mutableStateOf(saved.dragModifier) }
     var uploadFolder by remember { mutableStateOf(saved.uploadFolder) }
     var scaleOn by remember { mutableStateOf(saved.outputScale > 0) }
@@ -357,6 +358,21 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                 Text("Vibrate with the game in Gaming Mode", Modifier.weight(1f))
                 Switch(checked = rumble, onCheckedChange = { rumble = it })
             }
+            Text("Video in Gaming Mode")
+            GAME_VIDEO.filter { (id, _) -> id == "auto" || id == "h264" || hardwareDecoders.keys.any { it.id == id } }
+                .forEach { (id, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { gameVideo = id },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = gameVideo == id, onClick = { gameVideo = id })
+                        Text(label)
+                    }
+                }
+            Text(
+                "H.265 and AV1 look better at the same speed, when the PC's graphics card can make them. Try H.264 if the game feels late.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Text("Key held to drag windows (with the left button)")
             DRAG_MODIFIERS.forEach { (id, label) ->
                 Row(
@@ -559,6 +575,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                                 cameraSensitivity = camera,
                                 freezeOnLeave = freezeOnLeave,
                                 rumble = rumble,
+                                gameVideo = gameVideo,
                                 dragModifier = dragModifier,
                                 uploadFolder = uploadFolder.trim(),
                                 outputScale = if (scaleOn) outputScale.toDouble() else 0.0,

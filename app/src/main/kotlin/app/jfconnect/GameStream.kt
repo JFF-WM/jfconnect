@@ -42,15 +42,17 @@ sealed interface GameState {
 }
 
 /**
- * Gaming Mode's picture: one window of the PC as H.264, from the `/ws/game/<id>` websocket of the
- * jfremote server (which relays jff's `window-stream`), decoded by MediaCodec straight onto a
- * [Surface].
+ * Gaming Mode's picture: one window of the PC as H.265, AV1 or H.264, from the `/ws/game/<id>`
+ * websocket of the jfremote server (which relays jff's `window-stream`), decoded by MediaCodec
+ * straight onto a [Surface].
  *
  * Every websocket message is one jff frame: `[u32 len][u32 flags][u16 w][u16 h][u64 pts_us]` (big
- * endian, flag 1 = keyframe, 2 = end of stream) and the Annex-B access unit. The decoder is made on
- * the first keyframe (it carries SPS + PPS) and again when the picture changes size. After a frame
- * that cannot be given to the decoder nothing can be shown until a keyframe, so one is asked for
- * (the text `keyframe`); when none comes the whole stream is asked for again.
+ * endian, flag 1 = keyframe, 2 = end of stream) and the access unit. The phone names the formats it
+ * decodes in hardware ([videoOrder]), the PC says in `stream` which one it took, and one that turns
+ * out not to work here is not asked for again. The decoder is made on the first keyframe (it carries
+ * the headers) and again when the picture changes size. After a frame that cannot be given to the
+ * decoder nothing can be shown until a keyframe, so one is asked for (the text `keyframe`); when none
+ * comes the whole stream is asked for again.
  *
  * `/ws/play/<game>` is the same for a game of the library: jfremote starts it and sends whichever of
  * its windows is in front, so the launcher first and then the game.
@@ -85,6 +87,13 @@ class GameStream(
     private var codec: MediaCodec? = null
     private var codecW = 0
     private var codecH = 0
+    private var codecVideo = VideoFormat.H264
+
+    /** What the PC sends. */
+    private var video = VideoFormat.H264
+
+    /** Formats this phone claims to decode, and did not. */
+    private val broken = mutableSetOf<VideoFormat>()
     private var needKey = true
     private var needKeySince = 0L
     private var askedKeyAt = 0L
@@ -170,7 +179,7 @@ class GameStream(
         needKeySince = now()
         try {
             val request = Request.Builder()
-                .url(s.wsUrl(path))
+                .url(s.wsUrl(path + videoQuery(s.gameVideo)))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -178,6 +187,20 @@ class GameStream(
             _state.value = GameState.Failed("Invalid address", retryable = false)
         }
         watchKeyframes(generation)
+    }
+
+    /** Nothing when H.264 is all there is: that is what the PC sends then. */
+    private fun videoQuery(choice: String): String {
+        val order = videoOrder(choice, hardwareDecoders.keys - broken)
+        return if (order.size > 1) "&video=" + order.joinToString(",") { it.id } else ""
+    }
+
+    /** The decoder failed: anything but H.264 is given up, and the PC asked for another. */
+    private fun giveUpFormat(): Boolean {
+        if (video == VideoFormat.H264 || !wanted || surface?.isValid != true) return false
+        broken += video
+        connect()
+        return true
     }
 
     /** A stream that connected but never shows a picture is asked for again. */
@@ -220,24 +243,25 @@ class GameStream(
     // ---- decoder ----------------------------------------------------------------------------------
 
     private fun ensureCodec(w: Int, h: Int): Boolean {
-        if (codec != null && codecW == w && codecH == h) return true
+        if (codec != null && codecW == w && codecH == h && codecVideo == video) return true
         teardown()
         val target = surface ?: return false
         if (!target.isValid) return false
         return try {
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            val format = MediaFormat.createVideoFormat(video.mime, w, h).apply {
                 if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 if (Build.VERSION.SDK_INT >= 23) {
                     setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
                     setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
                 }
             }
-            val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val c = hardwareDecoders[video]?.let(MediaCodec::createByCodecName) ?: MediaCodec.createDecoderByType(video.mime)
             c.configure(format, target, null, 0)
             c.start()
             codec = c
             codecW = w
             codecH = h
+            codecVideo = video
             unseen.set(0)
             renderThread = Thread({ drain(c) }, "jfconnect-game-render").apply { start() }
             true
@@ -289,6 +313,7 @@ class GameStream(
         val key = flags and 1 != 0
         if (needKey && !key) return // nothing to decode from until a keyframe
         if (!ensureCodec(w, h)) {
+            if (giveUpFormat()) return
             waitForKey()
             return
         }
@@ -315,6 +340,7 @@ class GameStream(
             if (unseen.incrementAndGet() > STUCK_FRAMES) {
                 // it takes frames and shows none: start a new one
                 teardown()
+                if (giveUpFormat()) return
                 waitForKey()
                 return
             }
@@ -325,6 +351,7 @@ class GameStream(
         } catch (e: Exception) {
             // a decoder that broke is made again from the next keyframe
             teardown()
+            if (giveUpFormat()) return
             waitForKey()
         }
     }
@@ -370,6 +397,7 @@ class GameStream(
                 waiting = false
                 needKey = true
                 needKeySince = now()
+                video = VideoFormat.values().firstOrNull { it.id == info.optString("video") } ?: VideoFormat.H264
             }
             val encoder = info.optString("encoder").takeIf { it.isNotEmpty() }
             val w = info.optInt("width")
