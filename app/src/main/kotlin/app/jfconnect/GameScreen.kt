@@ -2,22 +2,17 @@ package app.jfconnect
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -49,8 +43,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
-import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /** The picture is asked for at the phone's own size, but never above this (the PC encodes it). */
 private const val GAME_MAX_W = 1920
@@ -70,10 +62,12 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
     val audioError by app.audio.error.collectAsState()
     val frames by app.windows.frames.collectAsState()
     var showControls by remember { mutableStateOf(true) }
-    // what touching the picture does: turn the camera (relative mouse motion, what a game that locks
-    // the pointer understands), put the PC's pointer where the finger is (menus), put the fingers
-    // themselves on the window, or nothing
-    var touchMode by remember { mutableStateOf(if (gameId != null) TouchMode.Pointer else TouchMode.Camera) }
+    // what touching the picture does: move the gamepad's sticks, turn the camera (relative mouse motion,
+    // what a game that locks the pointer understands), put the PC's pointer where the finger is (menus),
+    // put the fingers themselves on the window, or nothing
+    var touchMode by remember { mutableStateOf(if (gameId != null) TouchMode.Pointer else TouchMode.Sticks) }
+    // the sticks belong to the pad on the screen
+    val touch = if (touchMode == TouchMode.Sticks && !showControls) TouchMode.Camera else touchMode
     val serverConfig by app.client.serverConfig.collectAsState()
     // the top bar folded into a handle in the corner
     var barHidden by remember { mutableStateOf(false) }
@@ -279,17 +273,17 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
 
         // Touch layer over the picture: drawn before the pad and the top bar, so those get their
         // touches first and everything else on screen reaches the PC's pointer.
-        if (touchMode == TouchMode.Camera) {
+        if (touch == TouchMode.Camera) {
             val settings by app.settings.collectAsState()
             CameraTouchLayer(app.client, settings.cameraSensitivity, Modifier.fillMaxSize())
-        } else if (touchMode != TouchMode.Off && shown != null) {
+        } else if (touch != TouchMode.Off && touch != TouchMode.Sticks && shown != null) {
             // the picture is letterboxed inside the screen: the touch maps onto the picture, not the screen
             val aspect = if (fallback) {
                 windowId?.let { frames[it] }?.let { it.width.toFloat() / it.height }
             } else {
                 (game as? GameState.Playing)?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
             }
-            if (touchMode == TouchMode.Direct && serverConfig.directTouch) {
+            if (touch == TouchMode.Direct && serverConfig.directTouch) {
                 DirectTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize())
             } else {
                 WindowTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize())
@@ -304,8 +298,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             TextButton(onClick = { app.audio.setMuted(!muted) }) {
                 Text(if (muted) "Sound off" else "Sound on", color = if (audioError != null && !muted) MaterialTheme.colorScheme.error else Color.White)
             }
-            TextButton(onClick = { touchMode = touchMode.next(serverConfig.directTouch) }) {
-                Text(touchMode.label, color = Color.White)
+            TextButton(onClick = { touchMode = touch.next(serverConfig.directTouch, showControls) }) {
+                Text(touch.label, color = Color.White)
             }
             val own = ownScreen
             if (serverConfig.phoneScreen && own != null && !fallback) {
@@ -328,129 +322,20 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             }
         }
 
-        if (showControls) {
-            // Left virtual thumbstick
-            VirtualStick(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 28.dp, bottom = 24.dp)
-                    .size(140.dp),
-                onMove = { x, y ->
-                    app.client.send("gamepad_state", x, y, 0, 0, 0, 0, 0, 0)
-                },
-            )
-
-            // Shoulder buttons
-            PadButton(
-                label = "L1",
-                button = "BTN_TL",
-                client = app.client,
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp).size(64.dp, 40.dp),
-            )
-            PadButton(
-                label = "R1",
-                button = "BTN_TR",
-                client = app.client,
-                modifier = Modifier.align(Alignment.TopEnd).padding(start = 16.dp, end = 16.dp, top = OVERLAY_HANDLE_CLEARANCE, bottom = 16.dp).size(64.dp, 40.dp),
-            )
-
-            // Start / Select
-            Row(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                PadButton("SEL", "BTN_SELECT", app.client, Modifier.size(64.dp, 36.dp))
-                PadButton("STR", "BTN_START", app.client, Modifier.size(64.dp, 36.dp))
-            }
-
-            // Right face buttons (A/B/X/Y diamond)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 24.dp, bottom = 20.dp)
-                    .size(164.dp),
-            ) {
-                PadButton("Y", "BTN_NORTH", app.client, Modifier.align(Alignment.TopCenter).size(52.dp))
-                PadButton("A", "BTN_SOUTH", app.client, Modifier.align(Alignment.BottomCenter).size(52.dp))
-                PadButton("X", "BTN_WEST", app.client, Modifier.align(Alignment.CenterStart).size(52.dp))
-                PadButton("B", "BTN_EAST", app.client, Modifier.align(Alignment.CenterEnd).size(52.dp))
-            }
-        }
+        if (showControls) GamePad(app.client, floating = touch == TouchMode.Sticks)
     }
 }
-
-@Composable
-private fun PadButton(label: String, button: String, client: RemoteClient, modifier: Modifier = Modifier) {
-    var pressed by remember { mutableStateOf(false) }
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = if (pressed) 0.45f else 0.22f))
-            .pointerInput(button) {
-                detectTapGestures(onPress = {
-                    pressed = true
-                    client.send("gamepad_button", button, 1)
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        pressed = false
-                        client.send("gamepad_button", button, 0)
-                    }
-                })
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
-    }
-}
-
-@Composable
-private fun VirtualStick(modifier: Modifier = Modifier, onMove: (Int, Int) -> Unit) {
-    var knob by remember { mutableStateOf(Offset.Zero) }
-    Canvas(
-        modifier = modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val maxR = minOf(size.width, size.height) / 2f
-                fun update(pos: Offset) {
-                    val dx = pos.x - center.x
-                    val dy = pos.y - center.y
-                    val dist = hypot(dx, dy)
-                    val clamped = if (dist > maxR && dist > 0f) Offset(dx / dist * maxR, dy / dist * maxR) else Offset(dx, dy)
-                    knob = clamped
-                    onMove((clamped.x / maxR * 32767f).roundToInt(), (clamped.y / maxR * 32767f).roundToInt())
-                }
-                update(down.position)
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) break
-                    change.consume()
-                    update(change.position)
-                }
-                knob = Offset.Zero
-                onMove(0, 0)
-            }
-        },
-    ) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val radius = minOf(size.width, size.height) / 2f
-        drawCircle(Color.White.copy(alpha = 0.18f), radius = radius, center = center)
-        drawCircle(Color.White.copy(alpha = 0.45f), radius = radius * 0.42f, center = center + knob)
-    }
-}
-
 
 private enum class TouchMode(val label: String) {
     Camera("Touch: camera"),
     Pointer("Touch: pointer"),
+    Sticks("Touch: sticks"),
     Direct("Touch: direct"),
     Off("Touch: off");
 
-    /** [direct]: whether the PC can take the fingers as touches. */
-    fun next(direct: Boolean): TouchMode {
-        val modes = values().filter { it != Direct || direct }
+    /** [direct]: whether the PC can take the fingers as touches. [pad]: whether the gamepad is shown. */
+    fun next(direct: Boolean, pad: Boolean): TouchMode {
+        val modes = values().filter { (it != Direct || direct) && (it != Sticks || pad) }
         return modes[(modes.indexOf(this) + 1) % modes.size]
     }
 }
