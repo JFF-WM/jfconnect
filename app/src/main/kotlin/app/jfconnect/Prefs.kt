@@ -39,6 +39,10 @@ data class Settings(
     val gameVideo: String = "auto",
     /** Start games in HDR, when this phone shows it (see [hdrPeak]). */
     val gameHdr: Boolean = false,
+    /** Gaming Mode's picture, see [gamePicture]: its short side (0 for the phone's own), frames a second, and Mbit/s (0: by itself). */
+    val gameLines: Int = 1080,
+    val gameFps: Int = 60,
+    val gameMbps: Int = 0,
     /** The air mouse switch on the remote screen: stays as the user left it until they switch it off. */
     val airEnabled: Boolean = false,
     /** The app's colours: "pc", "dark", "light" or "system" (see [THEMES]). */
@@ -97,6 +101,9 @@ class Prefs(context: Context) {
         rumble = sp.getBoolean("rumble", true),
         gameVideo = sp.getString("game_video", null)?.takeIf { id -> GAME_VIDEO.any { it.first == id } } ?: "auto",
         gameHdr = sp.getBoolean("game_hdr", false),
+        gameLines = sp.getInt("game_lines", 1080).takeIf { it in GAME_LINES } ?: 1080,
+        gameFps = sp.getInt("game_fps", 60),
+        gameMbps = sp.getInt("game_mbps", 0).takeIf { it in GAME_MBPS_RANGE } ?: 0,
         airEnabled = sp.getBoolean("air_enabled", false),
         theme = sp.getString("theme_choice", null)?.takeIf { id -> THEMES.any { it.first == id } } ?: "pc",
         viewDirectTouch = sp.getBoolean("view_direct_touch", false),
@@ -125,6 +132,9 @@ class Prefs(context: Context) {
         putBoolean("rumble", s.rumble)
         putString("game_video", s.gameVideo)
         putBoolean("game_hdr", s.gameHdr)
+        putInt("game_lines", s.gameLines)
+        putInt("game_fps", s.gameFps)
+        putInt("game_mbps", s.gameMbps)
         putBoolean("air_enabled", s.airEnabled)
         putString("theme_choice", s.theme)
         putBoolean("view_direct_touch", s.viewDirectTouch)

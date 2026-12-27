@@ -83,13 +83,20 @@ fun hdrStaticInfo(peak: Int): ByteBuffer {
     return info
 }
 
+/** Those of these decoders that keep up with [picture], or else those that at least take its size. */
+fun Map<VideoFormat, String>.fitting(picture: GamePicture): Map<VideoFormat, String> {
+    val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.associateBy { it.name }
+    fun at(fps: Int) = filter { (format, name) -> infos[name]?.plays(format.mime, picture.width, picture.height, fps) == true }
+    return at(picture.fps).ifEmpty { at(60) }
+}
+
 private fun MediaCodecInfo.inHardware(): Boolean =
     if (Build.VERSION.SDK_INT >= 29) isHardwareAccelerated
     else !name.startsWith("OMX.google.") && !name.startsWith("c2.android.")
 
-private fun MediaCodecInfo.plays(mime: String): Boolean = try {
+private fun MediaCodecInfo.plays(mime: String, width: Int = 1920, height: Int = 1080, fps: Int = 60): Boolean = try {
     supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
-        getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(1920, 1080, 60.0) == true
+        getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true
 } catch (e: IllegalArgumentException) {
     false
 }

@@ -79,6 +79,7 @@ class GameStream(
 
     private var surface: Surface? = null
     private var path = ""
+    private var picture = GamePicture(1920, 1080, 60, 10_000)
 
     /** No window to show yet: the pictures take as long as the game does. */
     @Volatile
@@ -113,31 +114,31 @@ class GameStream(
     private var renderThread: Thread? = null
 
     /**
-     * Starts the stream for [windowId] onto [surface]: a picture that fits [boxW] x [boxH], at most
-     * [fps] a second, about [bitrateKbps]. With [phoneScale] the window leaves the PC's monitors for one
-     * of its own, the size of the box and drawn at that scale
+     * Starts the stream for [windowId] onto [surface] as [picture]. With [phoneScale] the window leaves the PC's monitors for one
+     * of its own, the size of the picture and drawn at that scale
      * (fullscreen there with [phoneFull]). Starting again (a new surface, say) replaces the old one.
      */
     @Synchronized
-    fun start(windowId: Int, surface: Surface, boxW: Int, boxH: Int, fps: Int, bitrateKbps: Int, phoneScale: Float? = null, phoneFull: Boolean = false) {
+    fun start(windowId: Int, surface: Surface, picture: GamePicture, phoneScale: Float? = null, phoneFull: Boolean = false) {
         open(
             surface,
-            "/ws/game/$windowId?w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps" +
+            picture,
+            "/ws/game/$windowId?${size(picture)}" +
                 (phoneScale?.let { "&phone_scale=$it" } ?: "") + (if (phoneFull) "&phone_full=1" else ""),
         )
     }
 
-    /** Plays a game of the library on a monitor of its own on the PC, [boxW] x [boxH]. */
+    /** Plays a game of the library on a monitor of its own on the PC, as big and as fast as [picture]. */
     @Synchronized
-    fun play(gameId: String, surface: Surface, boxW: Int, boxH: Int, fps: Int, bitrateKbps: Int, freeze: Boolean) {
-        open(
-            surface,
-            "/ws/play/$gameId?w=$boxW&h=$boxH&fps=$fps&bitrate=$bitrateKbps&freeze=${if (freeze) 1 else 0}",
-        )
+    fun play(gameId: String, surface: Surface, picture: GamePicture, freeze: Boolean) {
+        open(surface, picture, "/ws/play/$gameId?${size(picture)}&freeze=${if (freeze) 1 else 0}")
     }
 
-    private fun open(surface: Surface, path: String) {
+    private fun size(p: GamePicture) = "w=${p.width}&h=${p.height}&fps=${p.fps}&bitrate=${p.kbps}"
+
+    private fun open(surface: Surface, picture: GamePicture, path: String) {
         stopLocked()
+        this.picture = picture
         this.surface = surface
         this.path = path
         wanted = true
@@ -200,10 +201,10 @@ class GameStream(
         fun ask(order: List<VideoFormat>) = "&video=" + order.joinToString(",") { it.id }
         val peak = if (s.gameHdr && !noHdr) hdrPeak() else null
         if (peak != null) {
-            val order = videoOrder(s.gameVideo, hdrDecoders.keys - broken)
+            val order = videoOrder(s.gameVideo, hdrDecoders.fitting(picture).keys - broken)
             if (order.size > 1) return ask(order) + "&hdr=$peak"
         }
-        val order = videoOrder(s.gameVideo, hardwareDecoders.keys - broken)
+        val order = videoOrder(s.gameVideo, hardwareDecoders.fitting(picture).keys - broken)
         return if (order.size > 1) ask(order) else ""
     }
 
@@ -270,6 +271,10 @@ class GameStream(
             }
             val decoders = if (hdr) hdrDecoders else hardwareDecoders
             val c = decoders[video]?.let(MediaCodec::createByCodecName) ?: MediaCodec.createDecoderByType(video.mime)
+            // or Android may keep the screen at 60
+            if (Build.VERSION.SDK_INT >= 30 && picture.fps > 60) {
+                target.setFrameRate(picture.fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            }
             c.configure(format, target, null, 0)
             c.start()
             codec = c
@@ -352,7 +357,7 @@ class GameStream(
             buffer.put(raw, HEADER, size)
             c.queueInputBuffer(index, 0, size, pts, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
             if (key) needKey = false
-            if (unseen.incrementAndGet() > STUCK_FRAMES) {
+            if (unseen.incrementAndGet() > maxOf(STUCK_FRAMES, picture.fps)) {
                 // it takes frames and shows none: start a new one
                 teardown()
                 if (giveUpFormat()) return

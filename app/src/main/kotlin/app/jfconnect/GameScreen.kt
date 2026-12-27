@@ -44,18 +44,13 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 
-/** The picture is asked for at the phone's own size, but never above this (the PC encodes it). */
-private const val GAME_MAX_W = 1920
-private const val GAME_MAX_H = 1080
-private const val GAME_FPS = 60
-private const val GAME_BITRATE_KBPS = 10_000
-
 /** Plays the window [windowId], or the game [gameId] of the library, which the PC starts. */
 @Composable
 fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
     val game by app.game.state.collectAsState()
+    val picture = remember { gamePicture(app.settings.value, realScreen(context), screenRates(context)) }
     val front by app.game.window.collectAsState()
     val shown = windowId ?: front
     val muted by app.audio.muted.collectAsState()
@@ -98,29 +93,16 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
     }
     LaunchedEffect(surface, surfaceCount, ownScreen) {
         val target = surface ?: return@LaunchedEffect
-        val real = realScreen(context)
-        val long = maxOf(real.x, real.y)
-        val short = minOf(real.x, real.y)
-        // the phone's exact shape, or there would be bars again
-        val fit = (GAME_MAX_W / long.toFloat()).coerceAtMost(1f)
         if (gameId != null) {
-            app.game.play(
-                gameId, target, (long * fit).toInt(), (short * fit).toInt(), GAME_FPS, GAME_BITRATE_KBPS,
-                freeze = app.settings.value.freezeOnLeave,
-            )
+            app.game.play(gameId, target, picture, freeze = app.settings.value.freezeOnLeave)
             return@LaunchedEffect
         }
         val own = ownScreen ?: return@LaunchedEffect
         if (windowId == null) return@LaunchedEffect
         if (own) {
-            app.game.start(
-                windowId, target, (long * fit).toInt(), (short * fit).toInt(), GAME_FPS, GAME_BITRATE_KBPS,
-                phoneScale = 1f, phoneFull = true,
-            )
+            app.game.start(windowId, target, picture, phoneScale = 1f, phoneFull = true)
         } else {
-            app.game.start(
-                windowId, target, long.coerceAtMost(GAME_MAX_W), short.coerceAtMost(GAME_MAX_H), GAME_FPS, GAME_BITRATE_KBPS,
-            )
+            app.game.start(windowId, target, picture)
         }
     }
 
@@ -134,6 +116,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
                 systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 hide(WindowInsetsCompat.Type.systemBars())
             }
+            if (picture.fps > 60) win.attributes = win.attributes.apply { preferredRefreshRate = picture.fps.toFloat() }
         }
         app.gamingActive = true
         // a controller or a long cutscene leaves the screen untouched
@@ -154,6 +137,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             activity?.requestedOrientation = prevOrientation
             activity?.window?.let { win ->
                 WindowCompat.getInsetsController(win, view).show(WindowInsetsCompat.Type.systemBars())
+                if (picture.fps > 60) win.attributes = win.attributes.apply { preferredRefreshRate = 0f }
             }
         }
     }

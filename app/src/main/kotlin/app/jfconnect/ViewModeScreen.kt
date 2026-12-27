@@ -291,15 +291,14 @@ fun ViewModeScreen(app: JfconnectApp, windowId: Int, ownScreen: Boolean = false,
                                 val fit = (PHONE_MAX_W / maxOf(real.x, real.y).toFloat()).coerceAtMost(1f)
                                 app.game.start(
                                     windowId, holder.surface,
-                                    (maxOf(real.x, real.y) * fit).toInt(), (minOf(real.x, real.y) * fit).toInt(),
-                                    GAME_FPS, PHONE_BITRATE_KBPS,
+                                    GamePicture((maxOf(real.x, real.y) * fit).toInt(), (minOf(real.x, real.y) * fit).toInt(), GAME_FPS, PHONE_BITRATE_KBPS),
                                     phoneScale = (metrics.density * fit * PHONE_SCALE).coerceAtLeast(1f),
                                 )
                                 return
                             }
                             val w = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtMost(GAME_MAX_W)
                             val h = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtMost(GAME_MAX_H)
-                            app.game.start(windowId, holder.surface, w, h, GAME_FPS, GAME_BITRATE_KBPS)
+                            app.game.start(windowId, holder.surface, GamePicture(w, h, GAME_FPS, GAME_BITRATE_KBPS))
                         }
 
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}

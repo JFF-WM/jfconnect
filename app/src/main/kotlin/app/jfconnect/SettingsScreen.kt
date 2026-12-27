@@ -148,6 +148,11 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var rumble by remember { mutableStateOf(saved.rumble) }
     var gameVideo by remember { mutableStateOf(saved.gameVideo) }
     var gameHdr by remember { mutableStateOf(saved.gameHdr) }
+    val screen = remember { realScreen(context) }
+    val rates = remember { screenRates(context) }
+    var gameLines by remember { mutableStateOf(linesHere(saved.gameLines, screen)) }
+    var gameFps by remember { mutableStateOf(saved.gameFps.takeIf { it in rates } ?: 60) }
+    var gameMbps by remember { mutableStateOf(saved.gameMbps) }
     val showsHdr = remember { hdrPeak(context) != null }
     var dragModifier by remember { mutableStateOf(saved.dragModifier) }
     var uploadFolder by remember { mutableStateOf(saved.uploadFolder) }
@@ -360,6 +365,42 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                 Text("Vibrate with the game in Gaming Mode", Modifier.weight(1f))
                 Switch(checked = rumble, onCheckedChange = { rumble = it })
             }
+            Text("Picture in Gaming Mode")
+            linesFor(screen).forEach { lines ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { gameLines = lines },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = gameLines == lines, onClick = { gameLines = lines })
+                    Text(if (lines > 0) "${lines}p" else "This screen (${maxOf(screen.x, screen.y)} × ${minOf(screen.x, screen.y)})")
+                }
+            }
+            if (rates.size > 1) {
+                Text("Frames a second")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    rates.forEach { rate ->
+                        RadioButton(selected = gameFps == rate, onClick = { gameFps = rate })
+                        Text("$rate", Modifier.clickable { gameFps = rate })
+                    }
+                }
+            }
+            val auto = gamePicture(saved.copy(gameLines = gameLines, gameFps = gameFps, gameMbps = 0), screen, rates).kbps / 1000
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Choose the bitrate myself", Modifier.weight(1f))
+                Switch(checked = gameMbps > 0, onCheckedChange = { gameMbps = if (it) auto else 0 })
+            }
+            Text("Bitrate: ${if (gameMbps > 0) gameMbps else auto} Mbit/s" + if (gameMbps > 0) "" else " (automatic)")
+            if (gameMbps > 0) {
+                Slider(
+                    value = gameMbps.toFloat(),
+                    onValueChange = { gameMbps = it.roundToInt() },
+                    valueRange = GAME_MBPS_RANGE.first.toFloat()..GAME_MBPS_RANGE.last.toFloat(),
+                )
+            }
+            Text(
+                "More looks better and asks more of the PC, the Wi-Fi and the battery. A Wi-Fi that is too slow lowers the bitrate by itself.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Text("Video in Gaming Mode")
             GAME_VIDEO.filter { (id, _) -> id == "auto" || id == "h264" || hardwareDecoders.keys.any { it.id == id } }
                 .forEach { (id, label) ->
@@ -590,6 +631,9 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                                 rumble = rumble,
                                 gameVideo = gameVideo,
                                 gameHdr = gameHdr,
+                                gameLines = gameLines,
+                                gameFps = gameFps,
+                                gameMbps = gameMbps,
                                 dragModifier = dragModifier,
                                 uploadFolder = uploadFolder.trim(),
                                 outputScale = if (scaleOn) outputScale.toDouble() else 0.0,
