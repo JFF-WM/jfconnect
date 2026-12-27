@@ -3,6 +3,7 @@ package app.jfconnect
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
+import android.util.Base64
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -54,6 +55,8 @@ sealed interface GameState {
  * decoder nothing can be shown until a keyframe, so one is asked for (the text `keyframe`); when none
  * comes the whole stream is asked for again.
  *
+ * The frames come over UDP as soon as that works ([UdpVideo]), the websocket stays for all else.
+ *
  * `/ws/play/<game>` is the same for a game of the library: jfremote starts it and sends whichever of
  * its windows is in front, so the launcher first and then the game.
  */
@@ -67,6 +70,10 @@ class GameStream(
     val state: StateFlow<GameState> = _state.asStateFlow()
 
     private var socket: WebSocket? = null
+
+    /** The faster way for the pictures, null with an older jfremote or over Bluetooth. */
+    @Volatile
+    private var udp: UdpVideo? = null
     private var generation = 0
     private var wanted = false
     private var retry: Job? = null
@@ -172,6 +179,17 @@ class GameStream(
         stopLocked()
     }
 
+    private fun closeUdp() {
+        udp?.close()
+        udp = null
+    }
+
+    /** How the pictures get here, for the overlay. */
+    fun way(): String? = udp?.takeIf { it.active }?.loss()?.let { (lost, repaired, skipped) ->
+        "UDP, %.1f%% lost".format(java.util.Locale.ROOT, lost * 100) +
+            (if (repaired > 0) ", $repaired repaired" else "") + (if (skipped > 0) ", $skipped skipped" else "")
+    }
+
     private fun stopLocked() {
         wanted = false
         retry?.cancel()
@@ -179,6 +197,7 @@ class GameStream(
         generation++
         socket?.close(1000, null)
         socket = null
+        closeUdp()
         teardown()
         surface = null
         waiting = false
@@ -193,6 +212,7 @@ class GameStream(
         generation++
         socket?.cancel()
         socket = null
+        closeUdp()
         teardown()
         val s = settings()
         if (!s.configured) {
@@ -206,7 +226,7 @@ class GameStream(
         needKeySince = now()
         try {
             val request = Request.Builder()
-                .url(s.wsUrl(path + videoQuery(s) + "&cursor=1"))
+                .url(s.wsUrl(path + videoQuery(s) + "&cursor=1" + (if (s.bluetooth) "" else "&udp=1")))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -261,6 +281,7 @@ class GameStream(
     private fun lost(gen: Int, reason: String, retryable: Boolean) {
         if (gen != generation) return
         socket = null
+        closeUdp()
         teardown()
         _state.value = GameState.Failed(reason, retryable)
         if (wanted && retryable) {
@@ -414,7 +435,7 @@ class GameStream(
     private fun askKey() {
         if (now() - askedKeyAt < ASK_KEY_MS) return
         askedKeyAt = now()
-        socket?.send("keyframe")
+        if (udp?.askKey() != true) socket?.send("keyframe")
     }
 
     private fun handleText(text: String) {
@@ -430,6 +451,7 @@ class GameStream(
         }
         json.optJSONObject("window")?.let { shown -> _window.value = shown.optInt("id") }
         if (json.has("cursor")) parseCursor(json)?.let { _cursor.value = it }
+        json.optJSONObject("udp")?.let(::handleUdp)
         if (json.has("pointer_locked")) _pointerLocked.value = json.optBoolean("pointer_locked")
         if (json.optBoolean("ended")) synchronized(this) {
             stopLocked()
@@ -457,6 +479,27 @@ class GameStream(
             val h = info.optInt("height")
             if (w > 0 && h > 0) _state.value = GameState.Playing(w, h, encoder)
         }
+    }
+
+    @Synchronized
+    private fun handleUdp(json: JSONObject) {
+        if (json.has("key")) {
+            closeUdp()
+            if (!wanted) return
+            val s = settings()
+            val gen = generation
+            udp = UdpVideo(s.serverHost, s.serverPort, json.optLong("id").toInt(), Base64.decode(json.optString("key"), Base64.DEFAULT)) {
+                if (gen == generation) feed(it)
+            }
+            return
+        }
+        val epoch = json.optInt("epoch")
+        // the ones on their way are lost with the change back
+        if (epoch == 0) {
+            needKey = true
+            needKeySince = now()
+        }
+        udp?.begin(epoch, json.optLong("from"))
     }
 
     private inner class Listener(private val gen: Int) : WebSocketListener() {

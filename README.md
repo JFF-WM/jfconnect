@@ -176,6 +176,11 @@ the view in *Touch: camera*. Ctrl+Alt+Shift+Z swaps the two when a game gets it 
 the keyboard, the PC's layout decides what they type. Android keeps some for itself: its Windows/Cmd key
 shortcuts, Alt+Tab, the volume keys.
 
+**Bad Wi-Fi.** The video comes over UDP (`UdpVideo.kt`, `FrameAssembler.kt`), encrypted, to the same port as all
+else. Spare packets stand in for the ones that get lost, more of them the more that is; what they cannot repair is
+asked for again, and after a tenth of a second a keyframe is asked for and the picture goes on from there. Where UDP does not get
+through, over Bluetooth and with an older jfremote, it comes over the websocket.
+
 **Cursor.** The video of a window has no cursor in it. jfremote sends the PC's as a picture when it changes, and
 the phone draws it: where the finger is in *Touch: pointer*, for three seconds after it was lifted, or as
 Android's own pointer with a mouse. While the game shows none, or holds the pointer, there is none here either.

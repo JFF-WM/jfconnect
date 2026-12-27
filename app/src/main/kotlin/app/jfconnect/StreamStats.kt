@@ -107,6 +107,7 @@ fun statsLines(
     screenHz: Float,
     sound: String?,
     soundKbps: Int,
+    way: String? = null,
 ): List<String> {
     fun ms(value: Double) = if (value < 10) "%.1f".format(java.util.Locale.ROOT, value) else "${value.roundToInt()}"
     val name = when (kind?.video) {
@@ -134,6 +135,7 @@ fun statsLines(
             reading.decodeMs?.let { "decoding ${ms(it)} ms" },
             reading.lateMs?.let { "worst frame ${ms(it)} ms late" },
         ),
+        listOfNotNull(way),
         listOfNotNull(sound?.let { "Sound: $it" } ?: "Sound: none", soundKbps.takeIf { it > 0 }?.let { "$it kbit/s" }),
     ).filter { it.isNotEmpty() }.map { it.joinToString(" · ") }
 }

@@ -401,6 +401,7 @@ private fun StatsOverlay(app: JfconnectApp, modifier: Modifier) {
                 screenHz = view.display?.refreshRate ?: 0f,
                 sound = app.audio.kind,
                 soundKbps = (app.audio.takeReceived() * 8 / 1000 / seconds).toInt(),
+                way = app.game.way(),
             )
         }
     }
