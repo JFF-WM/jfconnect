@@ -33,6 +33,10 @@ class Players(private val connected: (Int) -> Boolean) {
         return player
     }
 
+    /** The player whose controller a [device] is, or is a part of. */
+    fun whose(device: Int, controller: String): Int? =
+        at(device) ?: seats.indexOfFirst { it?.controller == controller }.takeIf { it >= 0 }
+
     /** Null for a device that has no place. */
     fun at(device: Int): Int? = seats.indexOfFirst { it?.device == device }.takeIf { it >= 0 }
 

@@ -190,6 +190,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         setupDialog?.dismiss()
         app.autoPlay.setForeground(false)
+        app.padMotion.stop()
         app.client.stop()
     }
 
@@ -272,6 +273,8 @@ class MainActivity : ComponentActivity() {
     /** A mouse, or the touchpad of a keyboard, that the game has for itself: it says how it moved, not where it is. */
     fun capturedMouse(event: MotionEvent): Boolean {
         if (!app.gamingActive) return false
+        val whose = app.players.whose(event.deviceId, event.device?.descriptor.orEmpty())
+        if (whose != null && app.padMotion.touched(whose, event)) return true
         var dx = 0f
         var dy = 0f
         if (event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
@@ -363,6 +366,7 @@ class MainActivity : ComponentActivity() {
         val most = app.client.serverConfig.value.gamepads
         val player = app.players.of(event.deviceId, device?.descriptor.orEmpty(), whole, moved, most) ?: return null
         app.rumble.used(player, event.deviceId)
+        if (whole) app.padMotion.use(player, device)
         return player
     }
 
@@ -374,6 +378,7 @@ class MainActivity : ComponentActivity() {
         override fun onInputDeviceRemoved(deviceId: Int) {
             controllers.remove(deviceId)
             val player = app.players.at(deviceId) ?: return
+            app.padMotion.stop(player)
             if (app.gamingActive) app.client.send("gamepad_reset", player)
         }
     }

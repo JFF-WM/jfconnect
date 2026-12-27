@@ -75,6 +75,11 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     lateinit var rumble: Rumble
         private set
 
+    /** The players' gyro and touchpad. */
+    val padMotion = ControllerMotion({ command, args -> client.send(command, *args) }) {
+        settings.value.padMotion && client.serverConfig.value.padMotion
+    }
+
     /** Casts the phone's screen to the PC as a window (see ScreenMirror). */
     lateinit var mirror: ScreenMirror
         private set

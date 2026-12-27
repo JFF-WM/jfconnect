@@ -50,7 +50,7 @@ class JffTrip(val totalMs: Double, val serverMs: Double?, val error: String?)
 private const val LOST = Long.MIN_VALUE
 
 /** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server, whether it takes `window_touch`, Send to phone, and syncs notes. */
-data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3, val directTouch: Boolean = false, val phoneScreen: Boolean = false, val notes: Boolean = false, val gamepads: Int = 1)
+data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3, val directTouch: Boolean = false, val phoneScreen: Boolean = false, val notes: Boolean = false, val gamepads: Int = 1, val padMotion: Boolean = false)
 
 /**
  * The /ws websocket of the jfremote server: every command is `{"command": ..., "args": [...]}`.
@@ -337,6 +337,7 @@ class RemoteClient(
                         phoneScreen = value.optBoolean("phone_screen", false),
                         notes = value.optBoolean("notes", false),
                         gamepads = value.optInt("gamepads", 1),
+                        padMotion = value.optBoolean("gamepad_motion", false),
                     )
                 }
                 value.has("theme") -> onTheme(value.optJSONObject("theme"))

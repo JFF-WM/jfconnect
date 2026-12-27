@@ -146,6 +146,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var camera by remember { mutableStateOf(saved.cameraSensitivity) }
     var freezeOnLeave by remember { mutableStateOf(saved.freezeOnLeave) }
     var rumble by remember { mutableStateOf(saved.rumble) }
+    var padMotion by remember { mutableStateOf(saved.padMotion) }
     var gameVideo by remember { mutableStateOf(saved.gameVideo) }
     var gameHdr by remember { mutableStateOf(saved.gameHdr) }
     val screen = remember { realScreen(context) }
@@ -365,6 +366,16 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Vibrate with the game in Gaming Mode", Modifier.weight(1f))
                 Switch(checked = rumble, onCheckedChange = { rumble = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Gyro and touchpad of controllers")
+                    Text(
+                        "The game sees a PlayStation controller. Off for a game that does not know it.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = padMotion, onCheckedChange = { padMotion = it })
             }
             Text("Picture in Gaming Mode")
             linesFor(screen).forEach { lines ->
@@ -642,6 +653,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                                 cameraSensitivity = camera,
                                 freezeOnLeave = freezeOnLeave,
                                 rumble = rumble,
+                                padMotion = padMotion,
                                 gameVideo = gameVideo,
                                 gameHdr = gameHdr,
                                 gameLines = gameLines,

@@ -36,6 +36,8 @@ data class Settings(
     val freezeOnLeave: Boolean = true,
     /** Vibrate with the game in Gaming Mode (see [Rumble]). */
     val rumble: Boolean = true,
+    /** The gyro and the touchpad of a controller, see [ControllerMotion]. */
+    val padMotion: Boolean = true,
     /** What Gaming Mode asks the PC to send, see [GAME_VIDEO]. */
     val gameVideo: String = "auto",
     /** Start games in HDR, when this phone shows it (see [hdrPeak]). */
@@ -104,6 +106,7 @@ class Prefs(context: Context) {
         cameraSensitivity = sp.getFloat("camera_sensitivity", 3.5f).takeIf { it in CAMERA_SENSITIVITY_RANGE } ?: 3.5f,
         freezeOnLeave = sp.getBoolean("freeze_on_leave", true),
         rumble = sp.getBoolean("rumble", true),
+        padMotion = sp.getBoolean("pad_motion", true),
         gameVideo = sp.getString("game_video", null)?.takeIf { id -> GAME_VIDEO.any { it.first == id } } ?: "auto",
         gameHdr = sp.getBoolean("game_hdr", false),
         gameLines = sp.getInt("game_lines", 1080).takeIf { it in GAME_LINES } ?: 1080,
@@ -137,6 +140,7 @@ class Prefs(context: Context) {
         putFloat("camera_sensitivity", s.cameraSensitivity)
         putBoolean("freeze_on_leave", s.freezeOnLeave)
         putBoolean("rumble", s.rumble)
+        putBoolean("pad_motion", s.padMotion)
         putString("game_video", s.gameVideo)
         putBoolean("game_hdr", s.gameHdr)
         putInt("game_lines", s.gameLines)

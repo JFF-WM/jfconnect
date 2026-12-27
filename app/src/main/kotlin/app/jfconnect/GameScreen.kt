@@ -137,6 +137,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             app.mouseSwapped.value = false
             view.keepScreenOn = false
             app.rumble.stop()
+            app.padMotion.stop()
             app.players.clear()
             if (gameId != null) app.game.leave() else app.game.stop()
             app.audio.stop()
@@ -184,7 +185,9 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
     val gameHolds by app.game.pointerLocked.collectAsState()
     val swapped by app.mouseSwapped.collectAsState()
     val focused = LocalWindowInfo.current.isWindowFocused
-    val capture = (gameHolds ?: (touch == TouchMode.Camera)) != swapped
+    // a controller's touchpad is a mouse to Android too, unless captured
+    val padTouch by app.padMotion.touchpad.collectAsState()
+    val capture = (gameHolds ?: (touch == TouchMode.Camera)) != swapped || padTouch && !mouseConnected()
     DisposableEffect(capture, focused) {
         if (capture && focused) {
             view.setOnCapturedPointerListener { _, event -> (context as? MainActivity)?.capturedMouse(event) == true }
