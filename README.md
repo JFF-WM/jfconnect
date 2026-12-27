@@ -176,6 +176,10 @@ the view in *Touch: camera*. Ctrl+Alt+Shift+Z swaps the two when a game gets it 
 the keyboard, the PC's layout decides what they type. Android keeps some for itself: its Windows/Cmd key
 shortcuts, Alt+Tab, the volume keys.
 
+**Cursor.** The video of a window has no cursor in it. jfremote sends the PC's as a picture when it changes, and
+the phone draws it: where the finger is in *Touch: pointer*, for three seconds after it was lifted, or as
+Android's own pointer with a mouse. While the game shows none, or holds the pointer, there is none here either.
+
 **Controllers.** One that has no axes for the D-pad, L2 and R2 and sends them as buttons works too, and so does
 one whose Select and Start are Android's Back and Menu. A trigger that has both goes by its axis.
 

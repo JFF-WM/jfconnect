@@ -27,11 +27,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -47,6 +49,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 
 /** Plays the window [windowId], or the game [gameId] of the library, which the PC starts. */
@@ -191,6 +194,17 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             view.setOnCapturedPointerListener(null)
         }
     }
+    // The video has no cursor: this phone draws the PC's, at once, where the finger or the mouse is
+    val cursor by app.game.cursor.collectAsState()
+    val icon = remember(cursor) { mouseIcon(context, cursor) }
+    var fingerAt by remember { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { fingerAt }.collectLatest {
+            if (it == null) return@collectLatest
+            delay(CURSOR_STAYS_MS)
+            fingerAt = null
+        }
+    }
     val mouseWindow by rememberUpdatedState(shown)
     val mouseAspect by rememberUpdatedState(aspect)
 
@@ -198,6 +212,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerHoverIcon(icon)
             .pointerInput(Unit) {
                 watchMouse(app.mouse, { mouseAspect }) { x, y ->
                     mouseWindow?.let { app.client.send("window_pointer", it, x, y) }
@@ -307,7 +322,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             if (touch == TouchMode.Direct && serverConfig.directTouch) {
                 DirectTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize(), mouseToo = false)
             } else {
-                WindowTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize())
+                WindowTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize(), onPoint = { fingerAt = it })
+                cursor?.takeIf { gameHolds != true }?.let { CursorLayer(it, { fingerAt }, Modifier.fillMaxSize()) }
             }
         }
 
@@ -411,6 +427,9 @@ private enum class TouchMode(val label: String) {
 
 private const val LOOK_SEND_GAP_MS = 8L
 
+/** The cursor stays this long where the finger left it. */
+private const val CURSOR_STAYS_MS = 3000L
+
 /**
  * Camera: dragging a finger turns the view like a mouse would (`mouse_rel`, relative motion), and a
  * tap is a left click, two fingers tapped a right click (aim). The pointer is never put anywhere,
@@ -488,6 +507,7 @@ private fun WindowTouchLayer(
     windowId: Int,
     pictureAspect: Float?,
     modifier: Modifier = Modifier,
+    onPoint: (Offset) -> Unit = {},
 ) {
     val cfg by client.serverConfig.collectAsState()
     val scrollSteps by androidx.compose.runtime.rememberUpdatedState(cfg.scrollSteps)
@@ -498,27 +518,19 @@ private fun WindowTouchLayer(
             val density = this.density
             val slop = viewConfiguration.touchSlop
 
-            /** The PC's pointer to where [at] is on the picture. */
+            /** The cursor to where [at] is on the picture, 0 to 1 both ways. */
+            fun show(at: Offset): Offset? {
+                val picture = fittedPicture(size.width.toFloat(), size.height.toFloat(), aspect)
+                if (picture.width <= 0f || picture.height <= 0f) return null
+                val fx = ((at.x - picture.left) / picture.width).coerceIn(0f, 1f)
+                val fy = ((at.y - picture.top) / picture.height).coerceIn(0f, 1f)
+                onPoint(Offset(picture.left + fx * picture.width, picture.top + fy * picture.height))
+                return Offset(fx, fy)
+            }
+
+            /** The PC's pointer as well. */
             fun point(at: Offset) {
-                var left = 0f
-                var top = 0f
-                var w = size.width.toFloat()
-                var h = size.height.toFloat()
-                val a = aspect
-                if (a != null && a > 0f && w > 0f && h > 0f) {
-                    if (w / h > a) {
-                        val pw = h * a
-                        left = (w - pw) / 2f
-                        w = pw
-                    } else {
-                        val ph = w / a
-                        top = (h - ph) / 2f
-                        h = ph
-                    }
-                }
-                if (w <= 0f || h <= 0f) return
-                val fx = ((at.x - left) / w).coerceIn(0f, 1f)
-                val fy = ((at.y - top) / h).coerceIn(0f, 1f)
+                val (fx, fy) = show(at) ?: return
                 client.send("window_pointer", id, fx.toDouble(), fy.toDouble())
             }
 
@@ -546,6 +558,7 @@ private fun WindowTouchLayer(
                         val c = down[0]
                         travelled += (c.position - c.previousPosition).getDistance()
                         unsent = c.position
+                        show(c.position)
                     } else if (down.size >= 2) {
                         val dy = down.sumOf { (it.position.y - it.previousPosition.y).toDouble() }.toFloat() / down.size
                         travelled += abs(dy)

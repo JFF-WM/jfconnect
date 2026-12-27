@@ -82,6 +82,11 @@ class GameStream(
     /** Whether the game holds the PC's pointer and only wants to know how the mouse moves, null when the PC does not say. */
     val pointerLocked: StateFlow<Boolean?> = _pointerLocked.asStateFlow()
 
+    private val _cursor = MutableStateFlow<PhoneCursor?>(null)
+
+    /** The PC's cursor, null when the PC does not tell. */
+    val cursor: StateFlow<PhoneCursor?> = _cursor.asStateFlow()
+
     val stats = StreamStats()
 
     /** What the PC sends now, null before it said. */
@@ -179,6 +184,7 @@ class GameStream(
         waiting = false
         kind = null
         _pointerLocked.value = null
+        _cursor.value = null
         _window.value = null
         _state.value = GameState.Idle
     }
@@ -200,7 +206,7 @@ class GameStream(
         needKeySince = now()
         try {
             val request = Request.Builder()
-                .url(s.wsUrl(path + videoQuery(s)))
+                .url(s.wsUrl(path + videoQuery(s) + "&cursor=1"))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -423,6 +429,7 @@ class GameStream(
             _state.value = GameState.Waiting(json.optString("waiting"))
         }
         json.optJSONObject("window")?.let { shown -> _window.value = shown.optInt("id") }
+        if (json.has("cursor")) parseCursor(json)?.let { _cursor.value = it }
         if (json.has("pointer_locked")) _pointerLocked.value = json.optBoolean("pointer_locked")
         if (json.optBoolean("ended")) synchronized(this) {
             stopLocked()
