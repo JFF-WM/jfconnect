@@ -4,6 +4,7 @@ import android.Manifest
 import android.graphics.Color as AndroidColor
 import android.app.AlertDialog
 import android.content.Intent
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -14,8 +15,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import android.os.Bundle
 import android.view.InputDevice
+import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -139,6 +142,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        getSystemService(InputManager::class.java).registerInputDeviceListener(controllerGone, null)
+        app.players.onJoin = { player, device ->
+            val name = InputDevice.getDevice(device)?.name ?: "Controller"
+            if (player > 0) Toast.makeText(applicationContext, "$name: player ${player + 1}", Toast.LENGTH_SHORT).show()
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -196,17 +204,15 @@ class MainActivity : ComponentActivity() {
             if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromSource(InputDevice.SOURCE_MOUSE)) return true
         }
         if (app.gamingActive && isGamepadSource(event.source)) {
-            app.rumble.pad = event.deviceId
-            if (event.keyCode in Controller.KEYS) {
-                if (event.repeatCount == 0) sendAxes(controller(event.deviceId).key(event.keyCode, event.action == KeyEvent.ACTION_DOWN))
-                return true
-            }
             val btn = mapGamepadButton(event.keyCode)
-            if (btn != null) {
-                if (event.repeatCount == 0 &&
-                    (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
-                ) {
-                    app.client.send("gamepad_button", btn, if (event.action == KeyEvent.ACTION_DOWN) 1 else 0)
+            if (btn != null || event.keyCode in Controller.KEYS) {
+                if (event.repeatCount > 0) return true
+                val down = event.action == KeyEvent.ACTION_DOWN
+                val player = player(event, moved = !down) ?: return true
+                if (btn != null) {
+                    sendPad(player, "gamepad_button", btn, if (down) 1 else 0)
+                } else {
+                    sendAxes(player, controller(event.deviceId).key(event.keyCode, down))
                 }
                 return true
             }
@@ -231,7 +237,7 @@ class MainActivity : ComponentActivity() {
 
     /** Remembers how wide each new touch is, so view mode can tell a thin pen tip from a finger. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) app.rumble.pad = null
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) app.rumble.touched()
         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             val major = event.getTouchMajor(event.actionIndex)
             LastTouch.mm = if (major > 0f) major / resources.displayMetrics.density * 25.4f / 160f else 0f
@@ -312,7 +318,6 @@ class MainActivity : ComponentActivity() {
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             event.action == MotionEvent.ACTION_MOVE
         ) {
-            app.rumble.pad = event.deviceId
             fun stick(axis: Int): Int {
                 val v = event.getAxisValue(axis)
                 val clean = if (abs(v) < 0.08f) 0f else v.coerceIn(-1f, 1f)
@@ -332,7 +337,10 @@ class MainActivity : ComponentActivity() {
                 event.getAxisValue(MotionEvent.AXIS_HAT_X).roundToInt().coerceIn(-1, 1),
                 event.getAxisValue(MotionEvent.AXIS_HAT_Y).roundToInt().coerceIn(-1, 1),
             )
-            sendAxes(controller(event.deviceId).moved(axes))
+            // half of the way is meant, less can be a worn stick
+            val moved = axes.withIndex().none { (n, v) -> abs(v) > (if (n < 4) 16000 else if (n < 6) 127 else 0) }
+            val player = player(event, moved) ?: return true
+            sendAxes(player, controller(event.deviceId).moved(axes))
             return true
         }
         return super.dispatchGenericMotionEvent(event)
@@ -340,8 +348,39 @@ class MainActivity : ComponentActivity() {
 
     private fun controller(device: Int) = controllers.getOrPut(device) { Controller() }
 
-    private fun sendAxes(axes: IntArray?) {
-        if (axes != null) app.client.send("gamepad_state", *axes.toTypedArray())
+    private fun sendAxes(player: Int, axes: IntArray?) {
+        if (axes != null) sendPad(player, "gamepad_state", *axes.toTypedArray())
+    }
+
+    private fun sendPad(player: Int, command: String, vararg args: Any) {
+        if (player == 0) app.client.send(command, *args) else app.client.send(command, *args, player)
+    }
+
+    /** Whose controller an event is from, see [Players.of]. */
+    private fun player(event: InputEvent, moved: Boolean): Int? {
+        val device = event.device
+        val whole = device?.hasKeys(KeyEvent.KEYCODE_BUTTON_A)?.first() == true
+        val most = app.client.serverConfig.value.gamepads
+        val player = app.players.of(event.deviceId, device?.descriptor.orEmpty(), whole, moved, most) ?: return null
+        app.rumble.used(player, event.deviceId)
+        return player
+    }
+
+    private val controllerGone = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = Unit
+        override fun onInputDeviceChanged(deviceId: Int) = Unit
+
+        /** What it held would stay held on the PC. */
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            controllers.remove(deviceId)
+            val player = app.players.at(deviceId) ?: return
+            if (app.gamingActive) app.client.send("gamepad_reset", player)
+        }
+    }
+
+    override fun onDestroy() {
+        getSystemService(InputManager::class.java).unregisterInputDeviceListener(controllerGone)
+        super.onDestroy()
     }
 
     private fun isGamepadSource(source: Int): Boolean =

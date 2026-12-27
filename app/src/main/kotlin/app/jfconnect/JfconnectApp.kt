@@ -1,6 +1,7 @@
 package app.jfconnect
 
 import android.app.Application
+import android.view.InputDevice
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
@@ -66,6 +67,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
 
     /** The keyboard's shortcut: a mouse that turns the view points instead, and the other way round. */
     val mouseSwapped = MutableStateFlow(false)
+
+    /** Gaming Mode's controllers: the first one used is the first player. */
+    val players = Players { InputDevice.getDevice(it) != null }
 
     /** Gaming Mode's vibration. */
     lateinit var rumble: Rumble
@@ -141,7 +145,9 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         notes.open(settings.value.pin)
         client.onNotes = notes::onPcChange
         rumble = Rumble(this)
-        client.onRumble = { strong, weak, ms -> if (gamingActive && settings.value.rumble) rumble.play(strong, weak, ms) }
+        client.onRumble = { player, strong, weak, ms ->
+            if (gamingActive && settings.value.rumble) rumble.play(player, strong, weak, ms)
+        }
         windows = WindowStream(scope, sockets) { settings.value }
         // its own socket: the windows screen opens and closes `windows` at will
         autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)

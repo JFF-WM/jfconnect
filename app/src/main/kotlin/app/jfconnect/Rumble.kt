@@ -8,50 +8,60 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.InputDevice
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
- * The game's vibration in Gaming Mode: in the gamepad attached to the phone when it has motors,
- * else in the phone. Every one ends by itself, jfremote says a long one again.
+ * The game's vibration in Gaming Mode: in the gamepad of each player when it has motors, else, for the
+ * first player, in the phone. Every one ends by itself, jfremote says a long one again.
  */
 class Rumble(private val context: Context) {
-    /** The gamepad last used, null when the player touches the screen instead. */
-    @Volatile
-    var pad: Int? = null
+    private class Playing(val motors: List<Int>, val pad: Int?, val until: Long)
 
-    private var playing: List<Int> = emptyList()
-    private var playingOn: Int? = null
-    private var until = 0L
+    /** The gamepad of each player, none for the first when they touch the screen instead. */
+    private val pads = ConcurrentHashMap<Int, Int>()
+    private val playing = mutableMapOf<Int, Playing>()
+
+    fun used(player: Int, pad: Int) {
+        pads[player] = pad
+    }
+
+    fun touched() {
+        pads.remove(0)
+    }
 
     /** Motors from 0 (off) to 255: [strong] the heavy one, [weak] the light one. */
     @Synchronized
-    fun play(strong: Int, weak: Int, ms: Long) {
-        val on = pad
+    fun play(player: Int, strong: Int, weak: Int, ms: Long) {
         val motors = listOf(strong.coerceIn(0, 255), weak.coerceIn(0, 255))
         if (ms <= 0 || motors.all { it == 0 }) {
-            stop()
+            stop(player)
             return
         }
+        val pad = pads[player]
         val end = SystemClock.uptimeMillis() + ms
+        val before = playing[player]
         // starting it again can be felt: not for the same strength that lasts long enough
-        val same = on == playingOn && playing.size == 2 && motors.indices.all { abs(motors[it] - playing[it]) < 8 }
-        if (same && until >= end - 20) return
-        if (on != playingOn) stop()
-        if (on == null || !playOnPad(on, motors, ms)) playOnPhone(motors, ms)
-        playing = motors
-        playingOn = on
-        until = end
+        val same = before != null && before.pad == pad && motors.indices.all { abs(motors[it] - before.motors[it]) < 8 }
+        if (same && before!!.until >= end - 20) return
+        if (before != null && before.pad != pad) stop(player)
+        // the phone is the first player's
+        if ((pad == null || !playOnPad(pad, motors, ms)) && player == 0) playOnPhone(motors, ms)
+        playing[player] = Playing(motors, pad, end)
     }
 
     @Synchronized
     fun stop() {
-        if (playing.isEmpty()) return
-        playing = emptyList()
-        until = 0L
-        playingOn?.let(InputDevice::getDevice)?.let { device ->
+        playing.keys.toList().forEach(::stop)
+        pads.clear()
+    }
+
+    private fun stop(player: Int) {
+        val was = playing.remove(player) ?: return
+        was.pad?.let(InputDevice::getDevice)?.let { device ->
             if (Build.VERSION.SDK_INT >= 31) device.vibratorManager.cancel() else oldVibrator(device).cancel()
         }
-        phone().cancel()
+        if (player == 0) phone().cancel()
     }
 
     /** False when the gamepad is gone or has no motor. */

@@ -182,6 +182,9 @@ Android's own pointer with a mouse. While the game shows none, or holds the poin
 
 **Controllers.** One that has no axes for the D-pad, L2 and R2 and sends them as buttons works too, and so does
 one whose Select and Start are Android's Back and Menu. A trigger that has both goes by its axis.
+Up to four play together, each with a gamepad of its own on the PC: the first one used is player 1, the next
+player 2, and a message says so. The on-screen pad is player 1's. The PC's gamepad of a player goes away with
+their controller and comes back with it.
 
 **Sound.** It comes as Opus, 160 kbit/s for stereo. Settings → *Sound in Gaming Mode* has 5.1 and 7.1 too, for
 games from the library: jfremote gives the game a surround output of its own, and Android plays the channels on

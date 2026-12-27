@@ -50,7 +50,7 @@ class JffTrip(val totalMs: Double, val serverMs: Double?, val error: String?)
 private const val LOST = Long.MIN_VALUE
 
 /** touchpad_speed / scroll_speed from ~/.config/jfremote.ini on the server, whether it takes `window_touch`, Send to phone, and syncs notes. */
-data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3, val directTouch: Boolean = false, val phoneScreen: Boolean = false, val notes: Boolean = false)
+data class ServerConfig(val speed: Double = 20.0, val scrollSteps: Int = 3, val directTouch: Boolean = false, val phoneScreen: Boolean = false, val notes: Boolean = false, val gamepads: Int = 1)
 
 /**
  * The /ws websocket of the jfremote server: every command is `{"command": ..., "args": [...]}`.
@@ -137,7 +137,7 @@ class RemoteClient(
 
     /** Told how the virtual gamepad vibrates: the heavy and the light motor (0 to 255), and for how many ms. */
     @Volatile
-    var onRumble: (Int, Int, Long) -> Unit = { _, _, _ -> }
+    var onRumble: (player: Int, strong: Int, weak: Int, ms: Long) -> Unit = { _, _, _, _ -> }
 
     /** False when the message could not be queued (not connected, or too big). */
     fun send(command: String, vararg args: Any): Boolean {
@@ -336,11 +336,12 @@ class RemoteClient(
                         directTouch = value.optBoolean("window_touch", false),
                         phoneScreen = value.optBoolean("phone_screen", false),
                         notes = value.optBoolean("notes", false),
+                        gamepads = value.optInt("gamepads", 1),
                     )
                 }
                 value.has("theme") -> onTheme(value.optJSONObject("theme"))
                 value.has("notes") -> onNotes(value.optLong("notes"))
-                value.has("rumble") -> value.optJSONArray("rumble")?.let { onRumble(it.optInt(0), it.optInt(1), it.optLong(2)) }
+                value.has("rumble") -> value.optJSONArray("rumble")?.let { onRumble(it.optInt(3), it.optInt(0), it.optInt(1), it.optLong(2)) }
                 value.has("pong") -> {
                     val sentNs = value.optLong("pong", 0L)
                     if (sentNs != 0L) {

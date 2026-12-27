@@ -137,6 +137,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             app.mouseSwapped.value = false
             view.keepScreenOn = false
             app.rumble.stop()
+            app.players.clear()
             if (gameId != null) app.game.leave() else app.game.stop()
             app.audio.stop()
             app.client.send("gamepad_reset")
