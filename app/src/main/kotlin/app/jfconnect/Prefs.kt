@@ -10,6 +10,7 @@ import org.json.JSONObject
 val DRAG_MODIFIERS = listOf("super" to "Super", "alt" to "Alt", "ctrl" to "Ctrl", "shift" to "Shift")
 
 /** What the camera sensitivity slider offers (mouse counts per pixel of finger travel). */
+val GAME_SOUND = listOf(2 to "Stereo", 6 to "5.1", 8 to "7.1")
 val CAMERA_SENSITIVITY_RANGE = 0.5f..12f
 
 /** What the server accepts for the monitors' scale (jfremote's `set_output_scale`). */
@@ -43,6 +44,8 @@ data class Settings(
     val gameLines: Int = 1080,
     val gameFps: Int = 60,
     val gameMbps: Int = 0,
+    /** Channels of Gaming Mode's sound, see [GAME_SOUND]. */
+    val gameSound: Int = 2,
     /** The air mouse switch on the remote screen: stays as the user left it until they switch it off. */
     val airEnabled: Boolean = false,
     /** The app's colours: "pc", "dark", "light" or "system" (see [THEMES]). */
@@ -103,6 +106,7 @@ class Prefs(context: Context) {
         gameHdr = sp.getBoolean("game_hdr", false),
         gameLines = sp.getInt("game_lines", 1080).takeIf { it in GAME_LINES } ?: 1080,
         gameFps = sp.getInt("game_fps", 60),
+        gameSound = sp.getInt("game_sound", 2).takeIf { n -> GAME_SOUND.any { it.first == n } } ?: 2,
         gameMbps = sp.getInt("game_mbps", 0).takeIf { it in GAME_MBPS_RANGE } ?: 0,
         airEnabled = sp.getBoolean("air_enabled", false),
         theme = sp.getString("theme_choice", null)?.takeIf { id -> THEMES.any { it.first == id } } ?: "pc",
@@ -135,6 +139,7 @@ class Prefs(context: Context) {
         putInt("game_lines", s.gameLines)
         putInt("game_fps", s.gameFps)
         putInt("game_mbps", s.gameMbps)
+        putInt("game_sound", s.gameSound)
         putBoolean("air_enabled", s.airEnabled)
         putString("theme_choice", s.theme)
         putBoolean("view_direct_touch", s.viewDirectTouch)

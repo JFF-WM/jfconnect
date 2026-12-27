@@ -131,7 +131,7 @@ class GameStream(
     /** Plays a game of the library on a monitor of its own on the PC, as big and as fast as [picture]. */
     @Synchronized
     fun play(gameId: String, surface: Surface, picture: GamePicture, freeze: Boolean) {
-        open(surface, picture, "/ws/play/$gameId?${size(picture)}&freeze=${if (freeze) 1 else 0}")
+        open(surface, picture, "/ws/play/$gameId?${size(picture)}&freeze=${if (freeze) 1 else 0}&sound=${settings().gameSound}")
     }
 
     private fun size(p: GamePicture) = "w=${p.width}&h=${p.height}&fps=${p.fps}&bitrate=${p.kbps}"

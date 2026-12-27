@@ -3,6 +3,9 @@ package app.jfconnect
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -18,13 +21,16 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONException
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
  * Gaming Mode's sound: the sound of one window of the PC, from the `/ws/audio/<id>` websocket of
  * jfremote. The first message is JSON (`{"audio": {rate, channels, format}}`), every following
- * binary message is raw 16 bit little endian PCM, a few milliseconds of it.
+ * binary message is a packet of Opus, or from an older jfremote raw 16 bit little endian PCM, a few
+ * milliseconds of it. With 5.1 or 7.1 chosen in Settings that is what Android gets to play.
  *
  * The PCM goes through a short queue to one thread that writes it to a low-latency [AudioTrack].
  * When the network stalls and then delivers everything at once, the oldest sound is dropped
@@ -59,6 +65,13 @@ class AudioStream(
 
     private val queue = LinkedBlockingQueue<ByteArray>()
     private var player: Thread? = null
+
+    // the phone could not play one of them: not asked for again
+    private var noOpus = false
+    private var noSurround = false
+
+    @Volatile
+    private var opus: OpusPlayer? = null
 
     @Synchronized
     fun start(windowId: Int) {
@@ -111,7 +124,7 @@ class AudioStream(
         _error.value = null
         try {
             val request = Request.Builder()
-                .url(s.wsUrl("/ws/audio/$windowId"))
+                .url(s.wsUrl("/ws/audio/$windowId" + if (noOpus) "" else "?codec=opus&channels=${if (noSurround) 2 else s.gameSound}"))
                 .apply { if (s.token.isNotBlank()) header("Authorization", "Bearer ${s.token}") }
                 .build()
             socket = http.newWebSocket(request, Listener(generation))
@@ -136,10 +149,15 @@ class AudioStream(
 
     // ---- playing ----------------------------------------------------------------------------------
 
-    private fun startPlayer(rate: Int, channels: Int) {
+    private fun startPlayer(rate: Int, channels: Int): Boolean {
         stopPlayer()
         queue.clear()
-        val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+        val mask = when (channels) {
+            1 -> AudioFormat.CHANNEL_OUT_MONO
+            6 -> AudioFormat.CHANNEL_OUT_5POINT1
+            8 -> AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
+            else -> AudioFormat.CHANNEL_OUT_STEREO
+        }
         val bytesPerMs = rate * channels * 2 / 1000
         val minimum = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
         val track = try {
@@ -163,7 +181,7 @@ class AudioStream(
                 .build()
         } catch (e: Exception) {
             _error.value = "Cannot play sound: ${e.message}"
-            return
+            return false
         }
         player = Thread({
             try {
@@ -222,9 +240,30 @@ class AudioStream(
             priority = Thread.MAX_PRIORITY
             start()
         }
+        return true
+    }
+
+    /** Opus with [head], its OpusHead. What this phone can't play is asked for again as less. */
+    private fun startOpus(rate: Int, channels: Int, head: ByteArray) {
+        if (startPlayer(rate, channels)) {
+            opus = try {
+                val gen = generation
+                OpusPlayer(rate, channels, head, ::enqueue) { synchronized(this) { if (gen == generation) askForLess(channels) } }
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (opus == null) askForLess(channels)
+    }
+
+    private fun askForLess(channels: Int) {
+        if (channels > 2) noSurround = true else noOpus = true
+        connect()
     }
 
     private fun stopPlayer() {
+        opus?.stop()
+        opus = null
         player?.interrupt()
         player = null
         queue.clear()
@@ -247,13 +286,19 @@ class AudioStream(
             synchronized(this) { _error.value = message }
         }
         json.optJSONObject("audio")?.let { info ->
-            if (info.optString("format", "s16le") != "s16le") {
+            val rate = info.optInt("rate", 48000)
+            val channels = info.optInt("channels", 2)
+            val format = info.optString("format", "s16le")
+            if (format == "opus") {
+                val head = info.optString("head").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                synchronized(this) { startOpus(rate, channels, head) }
+                return
+            }
+            if (format != "s16le") {
                 fatal = "Unsupported sound format"
                 synchronized(this) { _error.value = fatal }
                 return
             }
-            val rate = info.optInt("rate", 48000)
-            val channels = info.optInt("channels", 2)
             synchronized(this) { startPlayer(rate, channels) }
         }
     }
@@ -264,7 +309,9 @@ class AudioStream(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (gen == generation) enqueue(bytes.toByteArray())
+            if (gen != generation) return
+            val decoder = opus
+            if (decoder != null) decoder.feed(bytes.toByteArray()) else enqueue(bytes.toByteArray())
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -298,5 +345,79 @@ class AudioStream(
 
         /** What is collected before the track (re)starts playing, so that network jitter does not run it dry. */
         const val PREBUFFER_MS = 30
+    }
+}
+
+/** Android's own decoder: packets go in with [feed], [onPcm] gets what comes out, from a thread of its own. */
+private class OpusPlayer(rate: Int, channels: Int, head: ByteArray, onPcm: (ByteArray) -> Unit, onBroken: () -> Unit) {
+    private val codec: MediaCodec
+    private val reader: Thread
+    private var fed = 0L
+
+    @Volatile
+    private var stopped = false
+
+    init {
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, channels)
+        // the samples to leave out at the start, as nanoseconds, and none after a seek
+        val skip = ((head[10].toLong() and 0xff) or ((head[11].toLong() and 0xff) shl 8)) * 1_000_000_000L / rate
+        format.setByteBuffer("csd-0", ByteBuffer.wrap(head))
+        format.setByteBuffer("csd-1", nanos(skip))
+        format.setByteBuffer("csd-2", nanos(0))
+        val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
+        codec = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+        try {
+            codec.configure(format, null, null, 0)
+            codec.start()
+        } catch (e: Exception) {
+            codec.release()
+            throw e
+        }
+        reader = Thread({
+            val info = MediaCodec.BufferInfo()
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    val index = codec.dequeueOutputBuffer(info, 20_000)
+                    if (index < 0) continue
+                    if (info.size > 0) codec.getOutputBuffer(index)?.let { buffer ->
+                        val pcm = ByteArray(info.size)
+                        buffer.position(info.offset)
+                        buffer.get(pcm)
+                        onPcm(pcm)
+                    }
+                    codec.releaseOutputBuffer(index, false)
+                }
+            } catch (_: Exception) {
+                if (!stopped) onBroken()
+            } finally {
+                codec.release()
+            }
+        }, "jfconnect-opus").apply { start() }
+    }
+
+    private fun nanos(value: Long): ByteBuffer {
+        val buffer = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(value)
+        buffer.flip()
+        return buffer
+    }
+
+    fun feed(packet: ByteArray) {
+        try {
+            val index = codec.dequeueInputBuffer(20_000)
+            if (index < 0) return
+            codec.getInputBuffer(index)?.apply {
+                clear()
+                put(packet)
+            }
+            codec.queueInputBuffer(index, 0, packet.size, fed, 0)
+            fed += 10_000
+        } catch (_: IllegalStateException) {
+            // stopped meanwhile
+        }
+    }
+
+    fun stop() {
+        stopped = true
+        reader.interrupt()
     }
 }

@@ -153,6 +153,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
     var gameLines by remember { mutableStateOf(linesHere(saved.gameLines, screen)) }
     var gameFps by remember { mutableStateOf(saved.gameFps.takeIf { it in rates } ?: 60) }
     var gameMbps by remember { mutableStateOf(saved.gameMbps) }
+    var gameSound by remember { mutableStateOf(saved.gameSound) }
     val showsHdr = remember { hdrPeak(context) != null }
     var dragModifier by remember { mutableStateOf(saved.dragModifier) }
     var uploadFolder by remember { mutableStateOf(saved.uploadFolder) }
@@ -427,6 +428,18 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+            Text("Sound in Gaming Mode")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GAME_SOUND.forEach { (channels, label) ->
+                    RadioButton(selected = gameSound == channels, onClick = { gameSound = channels })
+                    Text(label, Modifier.clickable { gameSound = channels })
+                }
+            }
+            Text(
+                "5.1 and 7.1 are for games started from the library, with headphones that have spatial audio or a TV on the phone. " +
+                    "The PC is silent meanwhile. On the phone's own speakers Stereo sounds the same.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Text("Key held to drag windows (with the left button)")
             DRAG_MODIFIERS.forEach { (id, label) ->
                 Row(
@@ -634,6 +647,7 @@ fun SettingsScreen(app: JfconnectApp, onDone: () -> Unit, onConnectionTest: () -
                                 gameLines = gameLines,
                                 gameFps = gameFps,
                                 gameMbps = gameMbps,
+                                gameSound = gameSound,
                                 dragModifier = dragModifier,
                                 uploadFolder = uploadFolder.trim(),
                                 outputScale = if (scaleOn) outputScale.toDouble() else 0.0,

@@ -164,6 +164,10 @@ is shown as the slower JPEG pictures of the windows screen.
 frames a second the phone's screen can show (90, 120, 144) and the bitrate, which otherwise follows from the
 two. A monitor made for the phone gets the same size and rate, so the game draws that many frames.
 
+**Sound.** It comes as Opus, 160 kbit/s for stereo. Settings → *Sound in Gaming Mode* has 5.1 and 7.1 too, for
+games from the library: jfremote gives the game a surround output of its own, and Android plays the channels on
+what is connected (spatial audio headphones, a TV) or mixes them down. An older jfremote sends stereo PCM.
+
 **Video format.** The app asks for H.265 or AV1 when the phone decodes it in hardware, and gets it when the
 PC's graphics card can encode it, with a jff and a jfremote new enough. Anything else is H.264, also when a
 decoder turns out not to work. Settings → *Video in Gaming Mode* picks one.
