@@ -164,6 +164,11 @@ is shown as the slower JPEG pictures of the windows screen.
 frames a second the phone's screen can show (90, 120, 144) and the bitrate, which otherwise follows from the
 two. A monitor made for the phone gets the same size and rate, so the game draws that many frames.
 
+**Stats.** The *Stats* button of the top bar shows, once a second: the video format, whether it is HDR, its size
+and what on the PC encodes it; the frames that were shown, the screen's rate and the bitrate; the round trip to
+the PC, the time the phone takes to decode a frame, and how much later than the quickest one the slowest frame
+came; and how the sound comes. A picture that stands still sends no frames, so a low number there is no fault.
+
 **Controllers.** One that has no axes for the D-pad, L2 and R2 and sends them as buttons works too, and so does
 one whose Select and Start are Android's Back and Menu. A trigger that has both goes by its axis.
 

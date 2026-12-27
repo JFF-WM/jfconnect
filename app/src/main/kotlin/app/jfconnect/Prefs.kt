@@ -46,6 +46,8 @@ data class Settings(
     val gameMbps: Int = 0,
     /** Channels of Gaming Mode's sound, see [GAME_SOUND]. */
     val gameSound: Int = 2,
+    /** The stats over the game, switched in its top bar. */
+    val gameStats: Boolean = false,
     /** The air mouse switch on the remote screen: stays as the user left it until they switch it off. */
     val airEnabled: Boolean = false,
     /** The app's colours: "pc", "dark", "light" or "system" (see [THEMES]). */
@@ -106,6 +108,7 @@ class Prefs(context: Context) {
         gameHdr = sp.getBoolean("game_hdr", false),
         gameLines = sp.getInt("game_lines", 1080).takeIf { it in GAME_LINES } ?: 1080,
         gameFps = sp.getInt("game_fps", 60),
+        gameStats = sp.getBoolean("game_stats", false),
         gameSound = sp.getInt("game_sound", 2).takeIf { n -> GAME_SOUND.any { it.first == n } } ?: 2,
         gameMbps = sp.getInt("game_mbps", 0).takeIf { it in GAME_MBPS_RANGE } ?: 0,
         airEnabled = sp.getBoolean("air_enabled", false),
@@ -140,6 +143,7 @@ class Prefs(context: Context) {
         putInt("game_fps", s.gameFps)
         putInt("game_mbps", s.gameMbps)
         putInt("game_sound", s.gameSound)
+        putBoolean("game_stats", s.gameStats)
         putBoolean("air_enabled", s.airEnabled)
         putString("theme_choice", s.theme)
         putBoolean("view_direct_touch", s.viewDirectTouch)

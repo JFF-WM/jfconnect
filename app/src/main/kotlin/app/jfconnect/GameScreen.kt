@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,6 +43,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /** Plays the window [windowId], or the game [gameId] of the library, which the PC starts. */
@@ -64,6 +66,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
     // the sticks belong to the pad on the screen
     val touch = if (touchMode == TouchMode.Sticks && !showControls) TouchMode.Camera else touchMode
     val serverConfig by app.client.serverConfig.collectAsState()
+    var showStats by remember { mutableStateOf(app.settings.value.gameStats) }
     // the top bar folded into a handle in the corner
     var barHidden by remember { mutableStateOf(false) }
     // a jfremote without /ws/game still shows the window, as pictures. Sticky: taking the surface
@@ -304,13 +307,61 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             TextButton(onClick = { showControls = !showControls }) {
                 Text(if (showControls) "Hide Pad" else "Show Pad", color = Color.White)
             }
+            if (!fallback) TextButton(onClick = {
+                showStats = !showStats
+                app.setGameStats(showStats)
+            }) {
+                Text(if (showStats) "Hide stats" else "Stats", color = Color.White)
+            }
             TextButton(onClick = onBack) {
                 Text("Exit", color = Color.White)
             }
         }
 
         if (showControls) GamePad(app.client, floating = touch == TouchMode.Sticks)
+
+        // between the shoulder buttons, under the bar
+        if (showStats && !fallback) {
+            StatsOverlay(app, Modifier.align(Alignment.TopCenter).padding(top = if (barHidden) 6.dp else 64.dp))
+        }
     }
+}
+
+/** What the stream does, read once a second. It takes no touches. */
+@Composable
+private fun StatsOverlay(app: JfconnectApp, modifier: Modifier) {
+    val view = LocalView.current
+    var lines by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(Unit) {
+        app.game.stats.take()
+        app.audio.takeReceived()
+        var asked = System.nanoTime()
+        while (true) {
+            delay(1000)
+            val ping = app.client.ping(timeoutMs = 1000)
+            val seconds = (System.nanoTime() - asked) / 1e9
+            asked = System.nanoTime()
+            val playing = app.game.state.value as? GameState.Playing
+            lines = statsLines(
+                kind = app.game.kind,
+                size = playing?.let { it.width to it.height },
+                reading = app.game.stats.take(),
+                pingMs = ping,
+                screenHz = view.display?.refreshRate ?: 0f,
+                sound = app.audio.kind,
+                soundKbps = (app.audio.takeReceived() * 8 / 1000 / seconds).toInt(),
+            )
+        }
+    }
+    if (lines.isEmpty()) return
+    Text(
+        text = lines.joinToString("\n"),
+        color = Color.White,
+        style = MaterialTheme.typography.labelMedium,
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }
 
 private enum class TouchMode(val label: String) {

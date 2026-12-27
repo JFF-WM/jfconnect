@@ -77,6 +77,13 @@ class GameStream(
     /** The window of a library game that is shown now. */
     val window: StateFlow<Int?> = _window.asStateFlow()
 
+    val stats = StreamStats()
+
+    /** What the PC sends now, null before it said. */
+    @Volatile
+    var kind: StreamKind? = null
+        private set
+
     private var surface: Surface? = null
     private var path = ""
     private var picture = GamePicture(1920, 1080, 60, 10_000)
@@ -165,6 +172,7 @@ class GameStream(
         teardown()
         surface = null
         waiting = false
+        kind = null
         _window.value = null
         _state.value = GameState.Idle
     }
@@ -299,13 +307,19 @@ class GameStream(
                 var index = c.dequeueOutputBuffer(info, 10_000)
                 if (index < 0) continue // timeout, or the output format changed
                 unseen.set(0)
+                var pts = info.presentationTimeUs
+                stats.decoded(pts)
                 while (true) {
                     val newer = c.dequeueOutputBuffer(info, 0)
                     if (newer < 0) break
                     c.releaseOutputBuffer(index, false) // too late: skip it
+                    stats.shown(pts, false)
                     index = newer
+                    pts = info.presentationTimeUs
+                    stats.decoded(pts)
                 }
                 c.releaseOutputBuffer(index, true)
+                stats.shown(pts, true)
             }
         } catch (e: Exception) {
             // the codec was stopped: that is how this thread ends
@@ -331,6 +345,7 @@ class GameStream(
         val h = short(raw, 10)
         val pts = long(raw, 12)
         val key = flags and 1 != 0
+        stats.received(raw.size, pts)
         if (needKey && !key) return // nothing to decode from until a keyframe
         if (!ensureCodec(w, h)) {
             if (giveUpFormat()) return
@@ -355,6 +370,7 @@ class GameStream(
             }
             buffer.clear()
             buffer.put(raw, HEADER, size)
+            stats.decoding(pts)
             c.queueInputBuffer(index, 0, size, pts, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
             if (key) needKey = false
             if (unseen.incrementAndGet() > maxOf(STUCK_FRAMES, picture.fps)) {
@@ -419,8 +435,10 @@ class GameStream(
                 needKeySince = now()
                 video = VideoFormat.values().firstOrNull { it.id == info.optString("video") } ?: VideoFormat.H264
                 hdr = info.optBoolean("hdr")
+                stats.restart()
             }
             val encoder = info.optString("encoder").takeIf { it.isNotEmpty() }
+            kind = StreamKind(video, hdr, info.optInt("fps"), encoder)
             val w = info.optInt("width")
             val h = info.optInt("height")
             if (w > 0 && h > 0) _state.value = GameState.Playing(w, h, encoder)

@@ -25,6 +25,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Gaming Mode's sound: the sound of one window of the PC, from the `/ws/audio/<id>` websocket of
@@ -52,6 +53,16 @@ class AudioStream(
 
     /** Why there is no sound, null when all is well (a silent window is not an error). */
     val error: StateFlow<String?> = _error.asStateFlow()
+
+    /** How the sound comes, null when none does. */
+    @Volatile
+    var kind: String? = null
+        private set
+
+    private val received = AtomicInteger()
+
+    /** Bytes that came since the last time this was asked. */
+    fun takeReceived(): Int = received.getAndSet(0)
 
     private var socket: WebSocket? = null
     private var generation = 0
@@ -253,8 +264,10 @@ class AudioStream(
                 null
             }
         }
-        if (opus == null) askForLess(channels)
+        if (opus == null) askForLess(channels) else kind = "Opus ${layout(channels)}"
     }
+
+    private fun layout(channels: Int) = GAME_SOUND.firstOrNull { it.first == channels }?.second?.lowercase() ?: "$channels channels"
 
     private fun askForLess(channels: Int) {
         if (channels > 2) noSurround = true else noOpus = true
@@ -262,6 +275,7 @@ class AudioStream(
     }
 
     private fun stopPlayer() {
+        kind = null
         opus?.stop()
         opus = null
         player?.interrupt()
@@ -299,7 +313,7 @@ class AudioStream(
                 synchronized(this) { _error.value = fatal }
                 return
             }
-            synchronized(this) { startPlayer(rate, channels) }
+            synchronized(this) { if (startPlayer(rate, channels)) kind = "uncompressed ${layout(channels)}" }
         }
     }
 
@@ -310,6 +324,7 @@ class AudioStream(
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             if (gen != generation) return
+            received.addAndGet(bytes.size)
             val decoder = opus
             if (decoder != null) decoder.feed(bytes.toByteArray()) else enqueue(bytes.toByteArray())
         }
