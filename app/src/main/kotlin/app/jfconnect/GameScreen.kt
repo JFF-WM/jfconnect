@@ -136,9 +136,12 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             }
         }
         app.gamingActive = true
+        // a controller or a long cutscene leaves the screen untouched
+        view.keepScreenOn = true
 
         onDispose {
             app.gamingActive = false
+            view.keepScreenOn = false
             app.rumble.stop()
             if (gameId != null) app.game.leave() else app.game.stop()
             app.audio.stop()
