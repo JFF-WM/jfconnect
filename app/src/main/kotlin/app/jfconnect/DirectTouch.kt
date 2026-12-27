@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,10 +30,10 @@ fun fittedPicture(w: Float, h: Float, aspect: Float?): Rect {
 /**
  * Every finger on the picture is a finger on the PC's window (`window_touch`): the app over there
  * tells a tap from a drag, a scroll or a pinch, nothing is decided here. A finger that lands on
- * the bars beside the picture is left out.
+ * the bars beside the picture is left out, and so is a mouse without [mouseToo].
  */
 @Composable
-fun DirectTouchLayer(client: RemoteClient, windowId: Int, pictureAspect: Float?, modifier: Modifier = Modifier) {
+fun DirectTouchLayer(client: RemoteClient, windowId: Int, pictureAspect: Float?, modifier: Modifier = Modifier, mouseToo: Boolean = true) {
     val aspect by rememberUpdatedState(pictureAspect)
 
     // another touch mode was picked, or the screen was left, with fingers still down
@@ -46,6 +47,7 @@ fun DirectTouchLayer(client: RemoteClient, windowId: Int, pictureAspect: Float?,
                 val down = mutableSetOf<Int>()
                 while (true) {
                     val event = awaitPointerEvent()
+                    if (!mouseToo && event.changes.all { it.type == PointerType.Mouse }) continue
                     val picture = fittedPicture(size.width.toFloat(), size.height.toFloat(), aspect)
                     if (picture.width <= 0f || picture.height <= 0f) continue
 

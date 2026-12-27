@@ -44,6 +44,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** A swipe over the whole of a captured touchpad, as a mouse would move, and as notches of the wheel. */
+private const val TOUCHPAD_WIDTH = 1200f
+private const val TOUCHPAD_NOTCHES = 20f
+
 class MainActivity : ComponentActivity() {
     private val app get() = application as JfconnectApp
 
@@ -184,6 +188,13 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // what is let go meanwhile is not heard: they start anew
         if (!app.gamingActive) controllers.clear()
+        if (app.gamingActive) {
+            if (event.device?.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC && !event.device.isVirtual) {
+                if (gameKey(event)) return true
+            }
+            // the right button and the ones on its side are Back to Android, when nobody wants them
+            if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromSource(InputDevice.SOURCE_MOUSE)) return true
+        }
         if (app.gamingActive && isGamepadSource(event.source)) {
             app.rumble.pad = event.deviceId
             if (event.keyCode in Controller.KEYS) {
@@ -228,7 +239,74 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    /** A key of a real keyboard, for the game. */
+    private fun gameKey(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (event.keyCode == KeyEvent.KEYCODE_Z && event.isCtrlPressed && event.isAltPressed && event.isShiftPressed) {
+            if (down && event.repeatCount == 0) app.mouseSwapped.value = !app.mouseSwapped.value
+            return true
+        }
+        // the PC repeats a held key itself
+        if (event.repeatCount > 0) return app.mouse.knows(event.keyCode)
+        return app.mouse.key(event.keyCode, down)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && app.gamingActive) app.mouse.release()
+    }
+
+    /** Where a captured mouse's moves end up when no view takes them. */
+    override fun dispatchTrackballEvent(event: MotionEvent): Boolean = capturedMouse(event) || super.dispatchTrackballEvent(event)
+
+    private var padX = 0f
+    private var padY = 0f
+    private var flushing = false
+
+    /** A mouse, or the touchpad of a keyboard, that the game has for itself: it says how it moved, not where it is. */
+    fun capturedMouse(event: MotionEvent): Boolean {
+        if (!app.gamingActive) return false
+        var dx = 0f
+        var dy = 0f
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                for (i in 0 until event.historySize) {
+                    dx += event.getHistoricalX(i)
+                    dy += event.getHistoricalY(i)
+                }
+                dx += event.x
+                dy += event.y
+            }
+        } else if (event.isFromSource(InputDevice.SOURCE_TOUCHPAD) && window.decorView.hasPointerCapture()) {
+            val moved = event.actionMasked == MotionEvent.ACTION_MOVE
+            val width = event.device?.getMotionRange(MotionEvent.AXIS_X)?.range?.takeIf { it > 0f } ?: 1000f
+            if (moved && event.pointerCount == 1) {
+                dx = (event.x - padX) / width * TOUCHPAD_WIDTH
+                dy = (event.y - padY) / width * TOUCHPAD_WIDTH
+            } else if (moved && event.pointerCount == 2) {
+                app.mouse.scroll(0f, (padY - event.y) / width * TOUCHPAD_NOTCHES)
+            }
+            padX = event.x
+            padY = event.y
+        } else {
+            return false
+        }
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+            app.mouse.scroll(event.getAxisValue(MotionEvent.AXIS_HSCROLL), -event.getAxisValue(MotionEvent.AXIS_VSCROLL))
+        }
+        if (!app.mouse.turn(dx, dy) && !flushing) {
+            flushing = true
+            window.decorView.postDelayed({
+                flushing = false
+                app.mouse.flush()
+            }, 4)
+        }
+        app.mouse.buttons(event.buttonState)
+        return true
+    }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_TOUCHPAD) && capturedMouse(event)) return true
         if (!app.gamingActive) controllers.clear()
         if (app.gamingActive &&
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&

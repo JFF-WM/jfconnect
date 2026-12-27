@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -228,6 +229,7 @@ private fun StickZone(
             var tappedAt = Long.MIN_VALUE / 2
             awaitEachGesture {
                 val first = awaitFirstDown(requireUnconsumed = false)
+                if (first.type == PointerType.Mouse) return@awaitEachGesture // it is the PC's pointer
                 val middle = if (fixed) Offset(size.width / 2f, size.height / 2f) else first.position
                 val click = first.uptimeMillis - tappedAt < DOUBLE_TAP_MS
                 var last = first.uptimeMillis

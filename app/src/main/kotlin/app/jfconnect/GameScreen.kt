@@ -25,15 +25,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import android.view.Surface
@@ -127,6 +130,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
 
         onDispose {
             app.gamingActive = false
+            app.mouse.release()
+            app.mouseSwapped.value = false
             view.keepScreenOn = false
             app.rumble.stop()
             if (gameId != null) app.game.leave() else app.game.stop()
@@ -162,10 +167,42 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
         if (windowId != null && ownScreen == false) runCatching { app.api.focusWindow(windowId) }
     }
 
+    // the picture is letterboxed inside the screen: a touch maps onto the picture, not the screen
+    val aspect = if (fallback) {
+        windowId?.let { frames[it] }?.let { it.width.toFloat() / it.height }
+    } else {
+        (game as? GameState.Playing)?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
+    }
+
+    // A mouse points, like it does everywhere, until the game takes hold of the PC's pointer: then its
+    // moves are all that counts, and Android shows no pointer. An older jff does not say, "Touch:
+    // camera" stands in for it. The keyboard's Ctrl+Alt+Shift+Z swaps the two.
+    val gameHolds by app.game.pointerLocked.collectAsState()
+    val swapped by app.mouseSwapped.collectAsState()
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val capture = (gameHolds ?: (touch == TouchMode.Camera)) != swapped
+    DisposableEffect(capture, focused) {
+        if (capture && focused) {
+            view.setOnCapturedPointerListener { _, event -> (context as? MainActivity)?.capturedMouse(event) == true }
+            view.requestPointerCapture()
+        }
+        onDispose {
+            view.releasePointerCapture()
+            view.setOnCapturedPointerListener(null)
+        }
+    }
+    val mouseWindow by rememberUpdatedState(shown)
+    val mouseAspect by rememberUpdatedState(aspect)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                watchMouse(app.mouse, { mouseAspect }) { x, y ->
+                    mouseWindow?.let { app.client.send("window_pointer", it, x, y) }
+                }
+            },
     ) {
         if (!fallback) {
             val playing = game as? GameState.Playing
@@ -267,14 +304,8 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             val settings by app.settings.collectAsState()
             CameraTouchLayer(app.client, settings.cameraSensitivity, Modifier.fillMaxSize())
         } else if (touch != TouchMode.Off && touch != TouchMode.Sticks && shown != null) {
-            // the picture is letterboxed inside the screen: the touch maps onto the picture, not the screen
-            val aspect = if (fallback) {
-                windowId?.let { frames[it] }?.let { it.width.toFloat() / it.height }
-            } else {
-                (game as? GameState.Playing)?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height }
-            }
             if (touch == TouchMode.Direct && serverConfig.directTouch) {
-                DirectTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize())
+                DirectTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize(), mouseToo = false)
             } else {
                 WindowTouchLayer(app.client, shown, aspect, Modifier.fillMaxSize())
             }
@@ -394,6 +425,7 @@ private fun CameraTouchLayer(client: RemoteClient, sensitivity: Float, modifier:
             val slop = viewConfiguration.touchSlop
             awaitEachGesture {
                 val first = awaitFirstDown(requireUnconsumed = false)
+                if (first.type == PointerType.Mouse) return@awaitEachGesture
                 val startTime = first.uptimeMillis
                 var endTime = startTime
                 var maxFingers = 1
@@ -492,6 +524,7 @@ private fun WindowTouchLayer(
 
             awaitEachGesture {
                 val first = awaitFirstDown(requireUnconsumed = false)
+                if (first.type == PointerType.Mouse) return@awaitEachGesture
                 val startTime = first.uptimeMillis
                 var endTime = startTime
                 var maxFingers = 1

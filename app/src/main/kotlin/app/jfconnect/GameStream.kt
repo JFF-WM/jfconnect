@@ -77,6 +77,11 @@ class GameStream(
     /** The window of a library game that is shown now. */
     val window: StateFlow<Int?> = _window.asStateFlow()
 
+    private val _pointerLocked = MutableStateFlow<Boolean?>(null)
+
+    /** Whether the game holds the PC's pointer and only wants to know how the mouse moves, null when the PC does not say. */
+    val pointerLocked: StateFlow<Boolean?> = _pointerLocked.asStateFlow()
+
     val stats = StreamStats()
 
     /** What the PC sends now, null before it said. */
@@ -173,6 +178,7 @@ class GameStream(
         surface = null
         waiting = false
         kind = null
+        _pointerLocked.value = null
         _window.value = null
         _state.value = GameState.Idle
     }
@@ -417,6 +423,7 @@ class GameStream(
             _state.value = GameState.Waiting(json.optString("waiting"))
         }
         json.optJSONObject("window")?.let { shown -> _window.value = shown.optInt("id") }
+        if (json.has("pointer_locked")) _pointerLocked.value = json.optBoolean("pointer_locked")
         if (json.optBoolean("ended")) synchronized(this) {
             stopLocked()
             _state.value = GameState.Ended

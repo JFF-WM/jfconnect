@@ -169,6 +169,13 @@ and what on the PC encodes it; the frames that were shown, the screen's rate and
 the PC, the time the phone takes to decode a frame, and how much later than the quickest one the slowest frame
 came; and how the sound comes. A picture that stands still sends no frames, so a low number there is no fault.
 
+**Mouse and keyboard.** Plugged into the phone or paired with it, they are the PC's. The mouse points at the
+picture with Android's own pointer; when the game takes hold of the PC's pointer (to turn the view), the mouse
+turns the view until the game lets go of it. That needs a jff and a jfremote that tell, with older ones it turns
+the view in *Touch: camera*. Ctrl+Alt+Shift+Z swaps the two when a game gets it wrong. Keys go by their place on
+the keyboard, the PC's layout decides what they type. Android keeps some for itself: its Windows/Cmd key
+shortcuts, Alt+Tab, the volume keys.
+
 **Controllers.** One that has no axes for the D-pad, L2 and R2 and sends them as buttons works too, and so does
 one whose Select and Start are Android's Back and Menu. A trigger that has both goes by its axis.
 

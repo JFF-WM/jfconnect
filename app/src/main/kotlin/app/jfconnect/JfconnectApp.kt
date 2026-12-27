@@ -61,6 +61,11 @@ class JfconnectApp : Application(), ImageLoaderFactory {
     /** Gaming Mode's sound: the sound of the same window as raw PCM. */
     lateinit var audio: AudioStream
         private set
+    lateinit var mouse: GameMouse
+        private set
+
+    /** The keyboard's shortcut: a mouse that turns the view points instead, and the other way round. */
+    val mouseSwapped = MutableStateFlow(false)
 
     /** Gaming Mode's vibration. */
     lateinit var rumble: Rumble
@@ -142,6 +147,7 @@ class JfconnectApp : Application(), ImageLoaderFactory {
         autoPlay = AutoPlay(scope, WindowStream(scope, sockets) { settings.value }, settings, prefs)
         game = GameStream(scope, sockets, { settings.value }, { hdrPeak(this) })
         audio = AudioStream(scope, sockets) { settings.value }
+        mouse = GameMouse({ command, args -> client.send(command, *args) })
         mirror = ScreenMirror(this, sockets) { settings.value }
 
         // Wi-Fi power save off while the PC is connected (pointer lag experiment, see LowLatency.kt)
