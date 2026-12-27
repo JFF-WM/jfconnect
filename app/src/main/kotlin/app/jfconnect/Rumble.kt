@@ -12,8 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
- * The game's vibration in Gaming Mode: in the gamepad of each player when it has motors, else, for the
- * first player, in the phone. Every one ends by itself, jfremote says a long one again.
+ * The game's vibration in Gaming Mode: in the gamepad of each player when it has motors, and in the phone
+ * for who plays on its screen: the first player, who also gets it for a gamepad without. Every one ends by itself, jfremote says a long one again.
  */
 class Rumble(private val context: Context) {
     private class Playing(val motors: List<Int>, val pad: Int?, val until: Long)
@@ -22,12 +22,25 @@ class Rumble(private val context: Context) {
     private val pads = ConcurrentHashMap<Int, Int>()
     private val playing = mutableMapOf<Int, Playing>()
 
+    /** Whom the phone vibrates for. */
+    private var onScreen = 0
+
     fun used(player: Int, pad: Int) {
         pads[player] = pad
     }
 
     fun touched() {
         pads.remove(0)
+    }
+
+    /** Which player has the on-screen pad, null for nobody. */
+    @Synchronized
+    fun screen(player: Int?) {
+        if (player != null) pads.remove(player)
+        if (onScreen == (player ?: 0)) return
+        stop(onScreen)
+        onScreen = player ?: 0
+        stop(onScreen)
     }
 
     /** Motors from 0 (off) to 255: [strong] the heavy one, [weak] the light one. */
@@ -45,8 +58,7 @@ class Rumble(private val context: Context) {
         val same = before != null && before.pad == pad && motors.indices.all { abs(motors[it] - before.motors[it]) < 8 }
         if (same && before!!.until >= end - 20) return
         if (before != null && before.pad != pad) stop(player)
-        // the phone is the first player's
-        if ((pad == null || !playOnPad(pad, motors, ms)) && player == 0) playOnPhone(motors, ms)
+        if ((pad == null || !playOnPad(pad, motors, ms)) && player == onScreen) playOnPhone(motors, ms)
         playing[player] = Playing(motors, pad, end)
     }
 
@@ -54,6 +66,7 @@ class Rumble(private val context: Context) {
     fun stop() {
         playing.keys.toList().forEach(::stop)
         pads.clear()
+        onScreen = 0
     }
 
     private fun stop(player: Int) {
@@ -61,7 +74,7 @@ class Rumble(private val context: Context) {
         was.pad?.let(InputDevice::getDevice)?.let { device ->
             if (Build.VERSION.SDK_INT >= 31) device.vibratorManager.cancel() else oldVibrator(device).cancel()
         }
-        if (player == 0) phone().cancel()
+        if (player == onScreen) phone().cancel()
     }
 
     /** False when the gamepad is gone or has no motor. */

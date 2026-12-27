@@ -143,10 +143,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         getSystemService(InputManager::class.java).registerInputDeviceListener(controllerGone, null)
-        app.players.onJoin = { player, device ->
-            val name = InputDevice.getDevice(device)?.name ?: "Controller"
-            if (player > 0) Toast.makeText(applicationContext, "$name: player ${player + 1}", Toast.LENGTH_SHORT).show()
+        app.players.onJoin = { _, _ ->
+            if (app.players.screen == null && app.players.controllers == 1) app.padUnused.tryEmit(Unit)
         }
+        app.client.onPadPlayer = { player, onPc -> runOnUiThread { tellPlayer(player, onPc) } }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -211,7 +211,7 @@ class MainActivity : ComponentActivity() {
                 val down = event.action == KeyEvent.ACTION_DOWN
                 val player = player(event, moved = !down) ?: return true
                 if (btn != null) {
-                    sendPad(player, "gamepad_button", btn, if (down) 1 else 0)
+                    app.sendPad(player, "gamepad_button", btn, if (down) 1 else 0)
                 } else {
                     sendAxes(player, controller(event.deviceId).key(event.keyCode, down))
                 }
@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
 
     /** Remembers how wide each new touch is, so view mode can tell a thin pen tip from a finger. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) app.rumble.touched()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && app.players.screen == null) app.rumble.touched()
         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             val major = event.getTouchMajor(event.actionIndex)
             LastTouch.mm = if (major > 0f) major / resources.displayMetrics.density * 25.4f / 160f else 0f
@@ -352,11 +352,16 @@ class MainActivity : ComponentActivity() {
     private fun controller(device: Int) = controllers.getOrPut(device) { Controller() }
 
     private fun sendAxes(player: Int, axes: IntArray?) {
-        if (axes != null) sendPad(player, "gamepad_state", *axes.toTypedArray())
+        if (axes != null) app.sendPad(player, "gamepad_state", *axes.toTypedArray())
     }
 
-    private fun sendPad(player: Int, command: String, vararg args: Any) {
-        if (player == 0) app.client.send(command, *args) else app.client.send(command, *args, player)
+    private fun tellPlayer(player: Int, onPc: Int) {
+        if (onPc == 0 || !app.gamingActive) return
+        val device = app.players.device(player)
+        val name = if (device == null) "On-screen pad" else InputDevice.getDevice(device)?.name ?: "Controller"
+        val alone = device != null && app.players.screen != null && app.players.controllers == 1
+        val hint = if (alone) "\nPlaying alone? Hide the pad" else ""
+        Toast.makeText(applicationContext, "$name: player ${onPc + 1}$hint", if (alone) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
     }
 
     /** Whose controller an event is from, see [Players.of]. */

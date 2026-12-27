@@ -188,7 +188,9 @@ Android's own pointer with a mouse. While the game shows none, or holds the poin
 **Controllers.** One that has no axes for the D-pad, L2 and R2 and sends them as buttons works too, and so does
 one whose Select and Start are Android's Back and Menu. A trigger that has both goes by its axis.
 Up to four play together, each with a gamepad of its own on the PC: the first one used is player 1, the next
-player 2, and a message says so. The on-screen pad is player 1's. The PC's gamepad of a player goes away with
+player 2, and a message says so. Who plays on the on-screen pad is a player too. It hides when a controller is used
+first, and putting it away makes a controller that is left alone player 1. With several phones the PC gives out the
+numbers over all of them. The PC's gamepad of a player goes away with
 their controller and comes back with it.
 The gyro (Android 12 and newer) and the touchpad go along, two fingers and its click. The PC then has a virtual
 PlayStation controller for that player, with its button names in games; jfremote's README says what it needs, and

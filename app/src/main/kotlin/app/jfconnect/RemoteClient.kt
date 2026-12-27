@@ -139,6 +139,10 @@ class RemoteClient(
     @Volatile
     var onRumble: (player: Int, strong: Int, weak: Int, ms: Long) -> Unit = { _, _, _, _ -> }
 
+    /** Told which of the PC's players one of this phone's is: other phones have theirs. */
+    @Volatile
+    var onPadPlayer: (player: Int, onPc: Int) -> Unit = { _, _ -> }
+
     /** False when the message could not be queued (not connected, or too big). */
     fun send(command: String, vararg args: Any): Boolean {
         val msg = JSONObject().put("command", command)
@@ -343,6 +347,7 @@ class RemoteClient(
                 value.has("theme") -> onTheme(value.optJSONObject("theme"))
                 value.has("notes") -> onNotes(value.optLong("notes"))
                 value.has("rumble") -> value.optJSONArray("rumble")?.let { onRumble(it.optInt(3), it.optInt(0), it.optInt(1), it.optLong(2)) }
+                value.has("pad_player") -> value.optJSONArray("pad_player")?.let { onPadPlayer(it.optInt(0), it.optInt(1)) }
                 value.has("pong") -> {
                     val sentNs = value.optLong("pong", 0L)
                     if (sentNs != 0L) {

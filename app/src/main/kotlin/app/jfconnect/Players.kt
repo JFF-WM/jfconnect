@@ -1,13 +1,43 @@
 package app.jfconnect
 
 /**
- * Which player each controller is, from 0, in the order they are first used. One that went away gets
- * its place back when it returns, unless somebody took it meanwhile. [connected] is asked by device id.
+ * Which player each controller and the on-screen pad is, from 0, in the order they are first used. A
+ * controller that went away gets its place back when it returns, unless somebody took it meanwhile.
+ * [connected] is asked by device id.
  */
 class Players(private val connected: (Int) -> Boolean) {
     private class Seat(val controller: String, val device: Int)
 
     private val seats = arrayOfNulls<Seat>(MOST)
+
+    /** The player of the on-screen pad, null while nobody uses it. */
+    val screen: Int? get() = at(SCREEN)
+
+    /** How many controllers play. */
+    val controllers: Int get() = seats.count { it != null && it.device != SCREEN && connected(it.device) }
+
+    /** Somebody uses the on-screen pad. Null when every place is taken. */
+    fun useScreen(most: Int): Int? {
+        if (most <= 1) return 0
+        screen?.let { return it }
+        val player = (0 until minOf(most, MOST)).firstOrNull(::free) ?: return null
+        seats[player] = Seat("on-screen pad", SCREEN)
+        return player
+    }
+
+    /** The on-screen pad is put away. The player that is somebody else now, when one is left alone: they are the first. */
+    fun leaveScreen(): Int? {
+        val was = screen ?: return null
+        seats[was] = null
+        if (was != 0 || controllers != 1) return null
+        val alone = seats.indexOfFirst { it != null && connected(it.device) }
+        seats[0] = seats[alone]
+        seats[alone] = null
+        return alone
+    }
+
+    /** The device of a [player], null for the on-screen pad and for nobody. */
+    fun device(player: Int): Int? = seats.getOrNull(player)?.device?.takeIf { it != SCREEN }
 
     /** Told when a controller gets a place. */
     var onJoin: (player: Int, device: Int) -> Unit = { _, _ -> }
@@ -42,9 +72,10 @@ class Players(private val connected: (Int) -> Boolean) {
 
     fun clear() = seats.fill(null)
 
-    private fun free(player: Int) = seats[player].let { it == null || !connected(it.device) }
+    private fun free(player: Int) = seats[player].let { it == null || it.device != SCREEN && !connected(it.device) }
 
     private companion object {
+        const val SCREEN = Int.MIN_VALUE
         const val MOST = 4
     }
 }

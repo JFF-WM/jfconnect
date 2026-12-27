@@ -99,9 +99,9 @@ fun dpadAt(at: Offset, size: Float): Pair<Int, Int> {
  * left stick stays in its place and the screen around the buttons is left to the touch layer.
  */
 @Composable
-fun BoxScope.GamePad(client: RemoteClient, floating: Boolean) {
-    val axes = remember(client) { PadAxes { client.send("gamepad_state", *it.toTypedArray()) } }
-    fun press(button: String): (Boolean) -> Unit = { down -> client.send("gamepad_button", button, if (down) 1 else 0) }
+fun BoxScope.GamePad(app: JfconnectApp, floating: Boolean) {
+    val axes = remember(app) { PadAxes { axes -> app.sendScreenPad(axes.any { it != 0 }, "gamepad_state", *axes.toTypedArray()) } }
+    fun press(button: String): (Boolean) -> Unit = { down -> app.sendScreenPad(down, "gamepad_button", button, if (down) 1 else 0) }
 
     if (floating) {
         StickZone(

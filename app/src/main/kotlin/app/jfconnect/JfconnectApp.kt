@@ -8,6 +8,7 @@ import coil.decode.SvgDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.Interceptor
@@ -70,6 +71,33 @@ class JfconnectApp : Application(), ImageLoaderFactory {
 
     /** Gaming Mode's controllers: the first one used is the first player. */
     val players = Players { InputDevice.getDevice(it) != null }
+
+    /** The first controller is used, and nobody has touched the on-screen pad. */
+    val padUnused = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    fun sendPad(player: Int, command: String, vararg args: Any) {
+        if (player == 0) client.send(command, *args) else client.send(command, *args, player)
+    }
+
+    /** The on-screen pad. Who uses it is a player of their own, from the first press on ([presses]). */
+    fun sendScreenPad(presses: Boolean, command: String, vararg args: Any) {
+        if (!presses && players.screen == null) return
+        val player = players.useScreen(client.serverConfig.value.gamepads) ?: return
+        rumble.screen(player)
+        sendPad(player, command, *args)
+    }
+
+    /** It is put away: a controller that is left alone is the first player's then. */
+    fun hideScreenPad() {
+        val player = players.screen ?: return
+        val alone = players.leaveScreen()
+        client.send("gamepad_reset", player, 1)
+        rumble.screen(null)
+        if (alone != null) {
+            padMotion.stop(alone)
+            client.send("gamepad_reset", alone, 1)
+        }
+    }
 
     /** Gaming Mode's vibration. */
     lateinit var rumble: Rumble

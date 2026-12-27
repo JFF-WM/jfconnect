@@ -65,6 +65,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
     val audioError by app.audio.error.collectAsState()
     val frames by app.windows.frames.collectAsState()
     var showControls by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { app.padUnused.collect { showControls = false } }
     // what touching the picture does: move the gamepad's sticks, turn the camera (relative mouse motion,
     // what a game that locks the pointer understands), put the PC's pointer where the finger is (menus),
     // put the fingers themselves on the window, or nothing
@@ -355,7 +356,10 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
                     Text(if (own) "Screen: phone" else "Screen: PC", color = Color.White)
                 }
             }
-            TextButton(onClick = { showControls = !showControls }) {
+            TextButton(onClick = {
+                showControls = !showControls
+                if (!showControls) app.hideScreenPad()
+            }) {
                 Text(if (showControls) "Hide Pad" else "Show Pad", color = Color.White)
             }
             if (!fallback) TextButton(onClick = {
@@ -369,7 +373,7 @@ fun GameScreen(app: JfconnectApp, windowId: Int?, gameId: String? = null, onBack
             }
         }
 
-        if (showControls) GamePad(app.client, floating = touch == TouchMode.Sticks)
+        if (showControls) GamePad(app, floating = touch == TouchMode.Sticks)
 
         // between the shoulder buttons, under the bar
         if (showStats && !fallback) {
